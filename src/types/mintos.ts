@@ -9,6 +9,7 @@ export interface MintToken {
   symbol: string;
   name: string;
   mintAddress: string;
+  imageUrl?: string | null;
   status: 'TRENDY' | 'LIVE' | 'NEW' | 'ALMOST_OUT' | 'UPCOMING';
   bondingCurvePct: number;
   migrationTarget: string;
