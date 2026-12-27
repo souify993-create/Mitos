@@ -1,0 +1,259 @@
+import React, { useMemo, useState } from 'react';
+import { TopBar } from './components/TopBar';
+import { MintLogo } from './components/MintLogo';
+import { TokenCard } from './components/TokenCard';
+import { DeployTab } from './components/DeployTab';
+import { SwapTab } from './components/SwapTab';
+import { BottomNav } from './components/BottomNav';
+import { MOCK_TOKENS } from './data/mockTokens';
+import { isSupabaseConfigured } from './lib/supabase';
+import { MintToken, NavTab, NetworkCluster, TokenFilter } from './types/mintos';
+
+const FILTERS: Array<{ id: TokenFilter; label: string }> = [
+  { id: 'live', label: 'Live' },
+  { id: 'upcoming', label: 'Upcoming' },
+  { id: 'new', label: 'New' },
+  { id: 'trendy', label: 'Trendy' },
+  { id: 'almost-out', label: 'Almost Out' },
+];
+
+type SolanaProvider = {
+  isPhantom?: boolean;
+  connect: () => Promise<{ publicKey?: { toString: () => string } }>;
+};
+
+declare global {
+  interface Window {
+    solana?: SolanaProvider;
+    phantom?: { solana?: SolanaProvider };
+  }
+}
+
+export function App() {
+  const [activeTab, setActiveTab] = useState<NavTab>('curves');
+  const [filter, setFilter] = useState<TokenFilter>('live');
+  const [cluster, setCluster] = useState<NetworkCluster>('mainnet-beta');
+  const [walletAddress, setWalletAddress] = useState<string | null>(null);
+  const [solBalance, setSolBalance] = useState<number | null>(null);
+  const [selectedToken, setSelectedToken] = useState<MintToken | null>(MOCK_TOKENS[0] ?? null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [tps] = useState<number>(2840);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  };
+
+  const handleConnectWallet = async () => {
+    const provider = window.phantom?.solana ?? window.solana;
+    if (!provider?.connect) {
+      showToast('Open in Phantom or Trust Wallet browser to connect.');
+      return;
+    }
+
+    try {
+      const resp = await provider.connect();
+      const pubkey = resp?.publicKey?.toString();
+      if (pubkey) {
+        setWalletAddress(pubkey);
+        setSolBalance(12.4);
+        showToast(`Connected ${pubkey.slice(0, 4)}...${pubkey.slice(-4)}`);
+      }
+    } catch {
+      showToast('Wallet connection cancelled.');
+    }
+  };
+
+  const featuredToken = useMemo(
+    () => MOCK_TOKENS.find((t) => t.status === 'ALMOST_OUT') ?? MOCK_TOKENS[0],
+    []
+  );
+
+  const filteredTokens = useMemo(() => {
+    switch (filter) {
+      case 'upcoming':
+        return MOCK_TOKENS.filter((t) => t.status === 'UPCOMING');
+      case 'new':
+        return MOCK_TOKENS.filter((t) => t.status === 'NEW');
+      case 'trendy':
+        return MOCK_TOKENS.filter((t) => t.status === 'TRENDY' || t.status === 'ALMOST_OUT');
+      case 'almost-out':
+        return MOCK_TOKENS.filter((t) => t.bondingCurvePct >= 65);
+      case 'live':
+      default:
+        return MOCK_TOKENS.filter((t) => t.id !== featuredToken?.id);
+    }
+  }, [filter, featuredToken]);
+
+  const handleTradeToken = (token: MintToken) => {
+    setSelectedToken(token);
+    setActiveTab('swap');
+  };
+
+  const handleViewChart = (token: MintToken) => {
+    setSelectedToken(token);
+    setActiveTab('dex');
+  };
+
+  return (
+    <div className="min-h-screen mintos-grid-bg text-white pb-24">
+      <div className="mx-auto max-w-md">
+        <TopBar
+          walletAddress={walletAddress}
+          solBalance={solBalance}
+          tps={tps}
+          cluster={cluster}
+          onConnectClick={handleConnectWallet}
+          onToggleCluster={() => {
+            const next: NetworkCluster =
+              cluster === 'mainnet-beta' ? 'devnet' : 'mainnet-beta';
+            setCluster(next);
+            showToast(`Switched RPC cluster to ${next}`);
+          }}
+        />
+
+        <main className="px-3 space-y-3">
+          <MintLogo />
+
+          {toast && (
+            <div className="rounded-xl border border-cyan-300/40 bg-[#0A182E]/95 px-3 py-2 text-[11px] font-medium text-cyan-100 shadow-[0_0_16px_rgba(56,189,248,0.25)]">
+              {toast}
+            </div>
+          )}
+
+          {activeTab === 'curves' && (
+            <>
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                {FILTERS.map((f) => {
+                  const active = filter === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setFilter(f.id)}
+                      className={`shrink-0 rounded-full px-3.5 py-1.5 text-[11px] font-semibold transition ${
+                        active
+                          ? 'mintos-pill-active text-white'
+                          : 'border border-slate-700/80 bg-[#091120]/85 text-slate-300 hover:border-cyan-400/40'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {featuredToken && filter === 'live' && (
+                <TokenCard
+                  token={featuredToken}
+                  featured
+                  onTrade={handleTradeToken}
+                  onViewChart={handleViewChart}
+                />
+              )}
+
+              <div className="space-y-2.5">
+                {filteredTokens.map((token) => (
+                  <TokenCard
+                    key={token.id}
+                    token={token}
+                    onTrade={handleTradeToken}
+                    onViewChart={handleViewChart}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+
+          {activeTab === 'deploy' && (
+            <DeployTab
+              walletAddress={walletAddress}
+              cluster={cluster}
+              onDeploySuccess={({ symbol }) =>
+                showToast(`Staged ${symbol} for bonding curve deployment`)
+              }
+            />
+          )}
+
+          {activeTab === 'swap' && (
+            <SwapTab
+              tokens={MOCK_TOKENS}
+              selectedToken={selectedToken}
+              walletAddress={walletAddress}
+              cluster={cluster}
+            />
+          )}
+
+          {activeTab === 'dex' && (
+            <div className="mintos-card rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-[15px] font-bold text-white">
+                    {selectedToken?.symbol ?? '$SOLARIS'} Bonding Telemetry
+                  </h2>
+                  <p className="text-[11px] text-slate-400">
+                    {selectedToken?.migrationTarget ?? 'Raydium Pool Migration'}
+                  </p>
+                </div>
+                <span className="rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300">
+                  {selectedToken?.bondingCurvePct ?? 94}%
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 text-[12px]">
+                <div className="rounded-xl border border-sky-300/15 bg-[#050A14] p-3">
+                  <div className="text-[10px] text-slate-400">Market Cap</div>
+                  <div className="mt-0.5 font-bold text-white tabular-nums">
+                    {selectedToken?.marketCapLabel ?? '$61,800'}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-sky-300/15 bg-[#050A14] p-3">
+                  <div className="text-[10px] text-slate-400">Volume</div>
+                  <div className="mt-0.5 font-bold text-white tabular-nums">
+                    {selectedToken?.volumeLabel ?? '$34.2K'}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('swap')}
+                className="w-full rounded-xl bg-gradient-to-b from-white via-sky-100 to-sky-200 py-2.5 text-[12px] font-bold tracking-wider text-slate-950"
+              >
+                OPEN IN SWAP
+              </button>
+            </div>
+          )}
+
+          {activeTab === 'settings' && (
+            <div className="mintos-card rounded-2xl p-4 space-y-3 text-[12px]">
+              <h2 className="text-[15px] font-bold text-white">Engine & PWA Status</h2>
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <span className="text-slate-400">RPC Cluster</span>
+                <span className="font-semibold text-cyan-200">{cluster}</span>
+              </div>
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <span className="text-slate-400">Supabase Feed</span>
+                <span className="font-semibold text-white">
+                  {isSupabaseConfigured ? 'Connected' : 'Local Mock Fallback'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Wallet</span>
+                <span className="font-mono text-[11px] text-slate-200">
+                  {walletAddress ?? 'Not connected'}
+                </span>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+
+      <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} />
+    </div>
+  );
+}
+
+export default App;
