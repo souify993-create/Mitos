@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { TopBar } from './components/TopBar';
 import { MintLogo } from './components/MintLogo';
 import { TokenCard } from './components/TokenCard';
@@ -6,7 +6,7 @@ import { DeployTab } from './components/DeployTab';
 import { SwapTab } from './components/SwapTab';
 import { BottomNav } from './components/BottomNav';
 import { MOCK_TOKENS } from './data/mockTokens';
-import { isSupabaseConfigured } from './lib/supabase';
+import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { MintToken, NavTab, NetworkCluster, TokenFilter } from './types/mintos';
 
 const FILTERS: Array<{ id: TokenFilter; label: string }> = [
@@ -29,12 +29,56 @@ declare global {
   }
 }
 
+type SupabaseTokenRow = {
+  id: string;
+  symbol: string;
+  name: string;
+  description?: string | null;
+  status?: string | null;
+  bonding_curve_pct?: number | null;
+  migration_target?: string | null;
+  price_sol?: number | string | null;
+  price_change_pct?: number | string | null;
+  market_cap_label?: string | null;
+  volume_label?: string | null;
+  holders?: number | null;
+  created_at?: string | null;
+};
+
+function mapRowToMintToken(row: SupabaseTokenRow): MintToken {
+  const rawStatus = (row.status ?? 'NEW').toUpperCase();
+  const status: MintToken['status'] =
+    rawStatus === 'ALMOST_OUT' ||
+    rawStatus === 'TRENDY' ||
+    rawStatus === 'LIVE' ||
+    rawStatus === 'NEW' ||
+    rawStatus === 'UPCOMING'
+      ? rawStatus
+      : 'NEW';
+
+  return {
+    id: row.id,
+    symbol: row.symbol,
+    name: row.name,
+    description: row.description ?? '',
+    status,
+    bondingCurvePct: Number(row.bonding_curve_pct ?? 0),
+    migrationTarget: row.migration_target ?? 'Raydium Pool Migration',
+    priceSol: Number(row.price_sol ?? 0.0001),
+    priceChangePct: Number(row.price_change_pct ?? 0),
+    marketCapLabel: row.market_cap_label ?? '$0',
+    volumeLabel: row.volume_label ?? '$0',
+    holders: Number(row.holders ?? 0),
+  };
+}
+
 export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('curves');
   const [filter, setFilter] = useState<TokenFilter>('live');
   const [cluster, setCluster] = useState<NetworkCluster>('mainnet-beta');
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [solBalance, setSolBalance] = useState<number | null>(null);
+  const [tokens, setTokens] = useState<MintToken[]>(MOCK_TOKENS);
   const [selectedToken, setSelectedToken] = useState<MintToken | null>(MOCK_TOKENS[0] ?? null);
   const [toast, setToast] = useState<string | null>(null);
   const [tps] = useState<number>(2840);
@@ -45,6 +89,45 @@ export function App() {
       setToast((prev) => (prev === msg ? null : prev));
     }, 3200);
   };
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+
+    let cancelled = false;
+
+    const loadTokens = async () => {
+      const { data, error } = await supabase
+        .from('tokens')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (cancelled || error) return;
+
+      if (data && data.length > 0) {
+        const mapped = (data as SupabaseTokenRow[]).map(mapRowToMintToken);
+        setTokens(mapped);
+        setSelectedToken((prev) => prev ?? mapped[0] ?? null);
+      }
+    };
+
+    loadTokens();
+
+    const channel = supabase
+      .channel('mintos-tokens-live')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'tokens' },
+        () => {
+          loadTokens();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      supabase.removeChannel(channel);
+    };
+  }, []);
 
   const handleConnectWallet = async () => {
     const provider = window.phantom?.solana ?? window.solana;
@@ -67,26 +150,26 @@ export function App() {
   };
 
   const featuredToken = useMemo(
-    () => MOCK_TOKENS.find((t) => t.status === 'ALMOST_OUT') ?? MOCK_TOKENS[0],
-    []
+    () => tokens.find((t) => t.status === 'ALMOST_OUT') ?? tokens[0],
+    [tokens]
   );
 
   const trendyTokens = useMemo(
     () =>
-      MOCK_TOKENS.filter(
+      tokens.filter(
         (t) => t.id !== featuredToken?.id && (t.status === 'TRENDY' || t.status === 'LIVE')
       ),
-    [featuredToken]
+    [tokens, featuredToken]
   );
 
   const newTokens = useMemo(
-    () => MOCK_TOKENS.filter((t) => t.status === 'NEW'),
-    []
+    () => tokens.filter((t) => t.status === 'NEW'),
+    [tokens]
   );
 
   const upcomingTokens = useMemo(
-    () => MOCK_TOKENS.filter((t) => t.status === 'UPCOMING'),
-    []
+    () => tokens.filter((t) => t.status === 'UPCOMING'),
+    [tokens]
   );
 
   const filteredTokens = useMemo(() => {
@@ -96,14 +179,14 @@ export function App() {
       case 'new':
         return newTokens;
       case 'trendy':
-        return MOCK_TOKENS.filter((t) => t.status === 'TRENDY' || t.status === 'ALMOST_OUT');
+        return tokens.filter((t) => t.status === 'TRENDY' || t.status === 'ALMOST_OUT');
       case 'almost-out':
-        return MOCK_TOKENS.filter((t) => t.bondingCurvePct >= 65);
+        return tokens.filter((t) => t.bondingCurvePct >= 65);
       case 'live':
       default:
-        return MOCK_TOKENS.filter((t) => t.id !== featuredToken?.id);
+        return tokens.filter((t) => t.id !== featuredToken?.id);
     }
-  }, [filter, featuredToken, upcomingTokens, newTokens]);
+  }, [filter, tokens, featuredToken, upcomingTokens, newTokens]);
 
   const handleTradeToken = (token: MintToken) => {
     setSelectedToken(token);
@@ -260,7 +343,7 @@ export function App() {
 
           {activeTab === 'swap' && (
             <SwapTab
-              tokens={MOCK_TOKENS}
+              tokens={tokens}
               selectedToken={selectedToken}
               walletAddress={walletAddress}
               cluster={cluster}
