@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Flame } from 'lucide-react';
 import { MintToken } from '../types/mintos';
 
@@ -10,6 +10,7 @@ type TokenCardProps = {
 };
 
 type FlexibleToken = MintToken & {
+  image_url?: string | null;
   bonding_curve_pct?: number | null;
   migration_target?: string | null;
   price_sol?: number | string | null;
@@ -80,9 +81,13 @@ export const TokenCard: React.FC<TokenCardProps> = ({
   onViewChart,
 }) => {
   const raw = token as FlexibleToken;
+  const [imgFailed, setImgFailed] = useState(false);
 
   const symbol = raw.symbol?.startsWith('$') ? raw.symbol : `$${raw.symbol ?? 'TOKEN'}`;
   const name = raw.name ?? 'MintOS Token';
+  const imageUrl = (raw.imageUrl ?? raw.image_url ?? '').trim();
+  const showImage = Boolean(imageUrl) && !imgFailed;
+
   const curvePct = Math.max(
     0,
     Math.min(100, Number(raw.bondingCurvePct ?? raw.bonding_curve_pct ?? 0))
@@ -105,9 +110,18 @@ export const TokenCard: React.FC<TokenCardProps> = ({
       <div className="rounded-2xl border border-sky-300/20 bg-[#071120]/85 p-3.5 shadow-[0_8px_24px_rgba(2,8,20,0.45)] space-y-3">
         <div className="flex items-start gap-3">
           <div className="h-11 w-11 shrink-0 rounded-full bg-gradient-to-br from-rose-400/75 via-amber-300/70 to-sky-400/65 p-[1.5px]">
-            <div className="flex h-full w-full items-center justify-center rounded-full bg-[#0B1322] text-[12px] font-bold text-white/90">
-              {initials}
-            </div>
+            {showImage ? (
+              <img
+                src={imageUrl}
+                alt={`${name} artwork`}
+                onError={() => setImgFailed(true)}
+                className="h-full w-full rounded-full bg-[#0B1322] object-cover"
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center rounded-full bg-[#0B1322] text-[12px] font-bold text-white/90">
+                {initials}
+              </div>
+            )}
           </div>
 
           <div className="min-w-0 flex-1">
@@ -189,9 +203,18 @@ export const TokenCard: React.FC<TokenCardProps> = ({
     <div className="rounded-2xl border border-slate-700/55 bg-[#081222]/80 p-3 space-y-2">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-300/20 bg-[#0E1B30] text-[10px] font-bold text-sky-200/90">
-            {initials}
-          </div>
+          {showImage ? (
+            <img
+              src={imageUrl}
+              alt={`${name} artwork`}
+              onError={() => setImgFailed(true)}
+              className="h-8 w-8 shrink-0 rounded-full border border-sky-300/20 bg-[#0E1B30] object-cover"
+            />
+          ) : (
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-300/20 bg-[#0E1B30] text-[10px] font-bold text-sky-200/90">
+              {initials}
+            </div>
+          )}
           <span className="truncate text-[13px] font-bold text-white/90">{symbol}</span>
         </div>
 
