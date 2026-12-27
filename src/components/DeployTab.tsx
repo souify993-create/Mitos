@@ -1,217 +1,295 @@
-import React, { useState } from 'react';
-import { Rocket, Sparkles } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ImagePlus, Rocket, Trash2, UploadCloud } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { NetworkCluster } from '../types/mintos';
+
+const BUCKET_NAME = 'token-images';
+const MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024; // 2 MB
 
 type DeployTabProps = {
   walletAddress: string | null;
   cluster: NetworkCluster;
-  onDeploySuccess?: (token: { symbol: string; name: string }) => void;
+  onDeploySuccess?: (payload: { symbol: string; name: string; imageUrl: string | null }) => void;
 };
 
-export const DeployTab: React.FC<DeployTabProps> = ({
-  walletAddress,
-  cluster,
-  onDeploySuccess,
-}) => {
-  const [name, setName] = useState<string>('');
-  const [symbol, setSymbol] = useState<string>('');
-  const [description, setDescription] = useState<string>('');
-  const [initialBuySol, setInitialBuySol] = useState<string>('0.05');
-  const [useBigBang, setUseBigBang] = useState<boolean>(false);
-  const [submitting, setSubmitting] = useState<boolean>(false);
-  const [statusMsg, setStatusMsg] = useState<{
-    type: 'ok' | 'err';
-    text: string;
-  } | null>(null);
+export function DeployTab({ walletAddress, cluster, onDeploySuccess }: DeployTabProps) {
+  const [name, setName] = useState('');
+  const [symbol, setSymbol] = useState('');
+  const [description, setDescription] = useState('');
+  const [migrationTarget, setMigrationTarget] = useState('Raydium Pool Migration');
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const normalizedSymbol = symbol.trim()
-    ? symbol.trim().startsWith('$')
-      ? symbol.trim().toUpperCase()
-      : `$${symbol.trim().toUpperCase()}`
-    : '';
-
-  const handleDeploy = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setStatusMsg(null);
-
-    if (!name.trim() || !normalizedSymbol) {
-      setStatusMsg({
-        type: 'err',
-        text: 'Enter a Token Name and Ticker first.',
-      });
+  useEffect(() => {
+    if (!imageFile) {
+      setImagePreviewUrl(null);
       return;
     }
 
+    const objectUrl = URL.createObjectURL(imageFile);
+    setImagePreviewUrl(objectUrl);
+
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+  }, [imageFile]);
+
+  const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    setErrorMessage(null);
+    const file = event.target.files?.[0] ?? null;
+
+    if (!file) {
+      setImageFile(null);
+      return;
+    }
+
+    if (!file.type.startsWith('image/')) {
+      setErrorMessage('Select a PNG, JPG, WEBP, or GIF image file.');
+      event.target.value = '';
+      return;
+    }
+
+    if (file.size > MAX_FILE_SIZE_BYTES) {
+      setErrorMessage('Image must be 2 MB or smaller.');
+      event.target.value = '';
+      return;
+    }
+
+    setImageFile(file);
+  };
+
+  const uploadTokenImage = async (file: File, cleanSymbol: string): Promise<string | null> => {
     if (!isSupabaseConfigured || !supabase) {
-      setStatusMsg({
-        type: 'err',
-        text: 'Supabase is not configured. Check your Cloudflare env variables.',
+      return imagePreviewUrl;
+    }
+
+    const ext = (file.name.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const ownerPart = walletAddress ? walletAddress.slice(0, 8) : 'anon';
+    const filePath = `${ownerPart}/${Date.now()}-${cleanSymbol || 'token'}.${ext || 'png'}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from(BUCKET_NAME)
+      .upload(filePath, file, {
+        cacheControl: '3600',
+        upsert: false,
+        contentType: file.type,
       });
+
+    if (uploadError) {
+      throw new Error(`Image upload failed: ${uploadError.message}`);
+    }
+
+    const { data } = supabase.storage.from(BUCKET_NAME).getPublicUrl(filePath);
+    return data?.publicUrl ?? null;
+  };
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setErrorMessage(null);
+    setStatusMessage(null);
+
+    const trimmedName = name.trim();
+    const cleanSymbol = symbol.trim().toUpperCase().replace(/^\$+/, '');
+
+    if (!trimmedName || !cleanSymbol) {
+      setErrorMessage('Enter both a token name and ticker symbol.');
       return;
     }
 
-    const devBuy = Number(initialBuySol);
-    const curvePct = Number.isFinite(devBuy) && devBuy > 0
-      ? Math.min(25, Math.max(1, Math.round(devBuy * 20)))
-      : 1;
-
-    setSubmitting(true);
+    setIsSubmitting(true);
 
     try {
-      const { error } = await supabase.from('tokens').insert([
-        {
-          symbol: normalizedSymbol,
-          name: name.trim(),
-          description: description.trim() || 'Launched via MintOS Token Engine',
+      let uploadedImageUrl: string | null = null;
+
+      if (imageFile) {
+        uploadedImageUrl = await uploadTokenImage(imageFile, cleanSymbol);
+      }
+
+      if (isSupabaseConfigured && supabase) {
+        const payload = {
+          name: trimmedName,
+          symbol: `$${cleanSymbol}`,
+          description: description.trim() || `${trimmedName} bonding curve launch on MintOS.`,
+          image_url: uploadedImageUrl,
           status: 'NEW',
-          bonding_curve_pct: curvePct,
-          migration_target: 'Raydium Pool Migration',
+          bonding_curve_pct: 0,
+          migration_target: migrationTarget,
           price_sol: 0.0001,
           price_change_pct: 0,
-          market_cap_label: `$${Math.max(4200, Math.round((devBuy || 0.05) * 85000)).toLocaleString()}`,
-          volume_label: devBuy > 0 ? `$${Math.round(devBuy * 180)}` : '$0',
-          holders: walletAddress ? 1 : 0,
-        },
-      ]);
+          market_cap_label: '$0',
+          volume_label: '$0',
+          holders: 0,
+        };
 
-      if (error) throw error;
+        const { error: insertError } = await supabase.from('tokens').insert(payload);
 
-      setStatusMsg({
-        type: 'ok',
-        text: `${normalizedSymbol} published to ${cluster} feed! Check Curves tab.`,
+        if (insertError) {
+          // Fallback if the tokens table has not added image_url yet
+          const { image_url: _omitted, ...fallbackPayload } = payload;
+          const { error: fallbackError } = await supabase.from('tokens').insert(fallbackPayload);
+          if (fallbackError) {
+            throw new Error(`Database insert failed: ${fallbackError.message}`);
+          }
+        }
+      }
+
+      setStatusMessage(`Staged $${cleanSymbol} on ${cluster}.`);
+      onDeploySuccess?.({
+        symbol: `$${cleanSymbol}`,
+        name: trimmedName,
+        imageUrl: uploadedImageUrl,
       });
-
-      onDeploySuccess?.({ symbol: normalizedSymbol, name: name.trim() });
 
       setName('');
       setSymbol('');
       setDescription('');
-      setInitialBuySol('0.05');
-      setUseBigBang(false);
+      setImageFile(null);
     } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Failed to insert token into Supabase.';
-      setStatusMsg({ type: 'err', text: msg });
+      const message = err instanceof Error ? err.message : 'Unable to stage token deployment.';
+      setErrorMessage(message);
     } finally {
-      setSubmitting(false);
+      setIsSubmitting(false);
     }
   };
 
   return (
-    <form
-      onSubmit={handleDeploy}
-      className="rounded-2xl border border-sky-300/20 bg-[#071120]/88 p-4 space-y-3.5 shadow-[0_10px_28px_rgba(2,8,20,0.45)]"
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="space-y-0.5">
-          <div className="flex items-center gap-1.5">
-            <Rocket className="h-4 w-4 text-cyan-300" />
-            <h2 className="text-[15px] font-bold text-white/95">Deploy SPL Token</h2>
-          </div>
+    <form onSubmit={handleSubmit} className="mintos-card rounded-2xl p-4 space-y-3.5">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-[15px] font-bold text-white">Deploy Bonding Curve Token</h2>
           <p className="text-[11px] text-slate-400">
-            Bonding curve launch • Auto-migrates to Raydium
+            Upload token artwork and stage your launch on {cluster}.
           </p>
         </div>
+        <Rocket className="h-4 w-4 text-cyan-300 shrink-0" />
+      </div>
 
-        <span className="shrink-0 rounded-lg border border-sky-300/25 bg-[#0A1A30] px-2 py-1 text-[9px] font-bold tracking-wider text-cyan-200 uppercase">
-          {cluster}
-        </span>
+      <div className="space-y-1.5">
+        <span className="block text-[11px] font-semibold text-slate-300">Token Image</span>
+
+        <div className="flex items-center gap-3 rounded-xl border border-dashed border-sky-300/30 bg-[#050A14] p-3">
+          <div className="h-16 w-16 shrink-0 rounded-xl border border-slate-700 bg-slate-900 overflow-hidden flex items-center justify-center">
+            {imagePreviewUrl ? (
+              <img
+                src={imagePreviewUrl}
+                alt="Token artwork preview"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <ImagePlus className="h-6 w-6 text-slate-500" />
+            )}
+          </div>
+
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/10 px-3 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/20">
+              <UploadCloud className="h-3.5 w-3.5" />
+              <span>{imageFile ? 'Change Image' : 'Choose Image'}</span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                onChange={handleFileChange}
+                className="sr-only"
+              />
+            </label>
+
+            <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+              <span className="truncate">
+                {imageFile ? imageFile.name : 'PNG, JPG, WEBP, GIF · Max 2 MB'}
+              </span>
+              {imageFile && (
+                <button
+                  type="button"
+                  onClick={() => setImageFile(null)}
+                  className="inline-flex items-center gap-1 text-rose-300 hover:text-rose-200 shrink-0"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  <span>Remove</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-2.5">
-        <div className="space-y-1">
-          <label className="block text-[11px] font-medium text-slate-300">
-            Token Name
-          </label>
+        <label className="space-y-1 text-[11px]">
+          <span className="text-slate-300 font-medium">Token Name</span>
           <input
             type="text"
-            placeholder="Solaris Protocol"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            className="w-full rounded-xl border border-slate-700/70 bg-[#050C18]/90 px-3 py-2 text-[12px] text-white placeholder-slate-500 focus:border-cyan-300/50 focus:outline-none"
+            placeholder="Solaris"
+            className="w-full rounded-xl border border-slate-700/80 bg-[#050A14] px-3 py-2 text-[12px] text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
           />
-        </div>
+        </label>
 
-        <div className="space-y-1">
-          <label className="block text-[11px] font-medium text-slate-300">
-            Ticker
-          </label>
+        <label className="space-y-1 text-[11px]">
+          <span className="text-slate-300 font-medium">Symbol</span>
           <input
             type="text"
-            placeholder="$SOLARIS"
             value={symbol}
             onChange={(e) => setSymbol(e.target.value)}
-            className="w-full rounded-xl border border-slate-700/70 bg-[#050C18]/90 px-3 py-2 text-[12px] uppercase text-white placeholder-slate-500 focus:border-cyan-300/50 focus:outline-none"
+            placeholder="SOLR"
+            maxLength={12}
+            className="w-full rounded-xl border border-slate-700/80 bg-[#050A14] px-3 py-2 text-[12px] uppercase text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
           />
-        </div>
+        </label>
       </div>
 
-      <div className="space-y-1">
-        <label className="block text-[11px] font-medium text-slate-300">
-          Description
-        </label>
+      <label className="block space-y-1 text-[11px]">
+        <span className="text-slate-300 font-medium">Migration Target</span>
+        <select
+          value={migrationTarget}
+          onChange={(e) => setMigrationTarget(e.target.value)}
+          className="w-full rounded-xl border border-slate-700/80 bg-[#050A14] px-3 py-2 text-[12px] text-white focus:border-cyan-400 focus:outline-none"
+        >
+          <option value="Raydium Pool Migration">Raydium Pool Migration</option>
+          <option value="Orca Whirlpool Migration">Orca Whirlpool Migration</option>
+          <option value="Meteora DLMM Migration">Meteora DLMM Migration</option>
+        </select>
+      </label>
+
+      <label className="block space-y-1 text-[11px]">
+        <span className="text-slate-300 font-medium">Description</span>
         <textarea
-          rows={2}
-          placeholder="Short utility or meme thesis..."
+          rows={3}
           value={description}
           onChange={(e) => setDescription(e.target.value)}
-          className="w-full resize-none rounded-xl border border-slate-700/70 bg-[#050C18]/90 px-3 py-2 text-[12px] text-white placeholder-slate-500 focus:border-cyan-300/50 focus:outline-none"
-        />
-      </div>
-
-      <div className="space-y-1">
-        <label className="block text-[11px] font-medium text-slate-300">
-          Initial Dev Buy (SOL)
-        </label>
-        <input
-          type="number"
-          min="0"
-          step="0.01"
-          value={initialBuySol}
-          onChange={(e) => setInitialBuySol(e.target.value)}
-          className="w-full rounded-xl border border-slate-700/70 bg-[#050C18]/90 px-3 py-2 text-[13px] font-semibold text-white tabular-nums focus:border-cyan-300/50 focus:outline-none"
-        />
-      </div>
-
-      <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-amber-400/30 bg-[#141008]/85 px-3 py-2.5">
-        <div className="flex items-center gap-2 text-[11px] font-medium text-amber-200/95">
-          <Sparkles className="h-4 w-4 shrink-0 text-amber-300" />
-          <span>BIG BANG Utility: Launch free with 10k $BIGBANG</span>
-        </div>
-        <input
-          type="checkbox"
-          checked={useBigBang}
-          onChange={(e) => setUseBigBang(e.target.checked)}
-          className="h-4 w-4 rounded border-amber-400/40 bg-transparent accent-amber-400"
+          placeholder="Short thesis, utility, or community notes..."
+          className="w-full rounded-xl border border-slate-700/80 bg-[#050A14] px-3 py-2 text-[12px] text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
         />
       </label>
 
-      {statusMsg && (
-        <div
-          className={`rounded-lg border px-3 py-2 text-[11px] ${
-            statusMsg.type === 'ok'
-              ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200'
-              : 'border-rose-400/35 bg-rose-500/10 text-rose-200'
-          }`}
-        >
-          {statusMsg.text}
+      {errorMessage && (
+        <div className="rounded-xl border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-[11px] text-rose-200">
+          {errorMessage}
+        </div>
+      )}
+
+      {statusMessage && (
+        <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-3 py-2 text-[11px] text-emerald-200">
+          {statusMessage}
         </div>
       )}
 
       <button
         type="submit"
-        disabled={submitting}
-        className="w-full rounded-xl bg-gradient-to-b from-slate-100/95 via-sky-100/85 to-sky-200/80 py-2.5 text-[12px] font-bold tracking-wider text-slate-900 shadow-[0_2px_12px_rgba(125,211,252,0.16)] transition hover:brightness-105 disabled:opacity-60"
+        disabled={isSubmitting}
+        className="w-full rounded-xl bg-gradient-to-b from-white via-sky-100 to-sky-200 py-2.5 text-[12px] font-bold tracking-wider text-slate-950 disabled:opacity-60"
       >
-        {submitting
-          ? 'PUBLISHING TOKEN...'
-          : walletAddress
-            ? 'LAUNCH TOKEN NOW'
-            : 'LAUNCH TOKEN (TEST FEED)'}
+        {isSubmitting ? 'UPLOADING & STAGING...' : 'STAGE TOKEN LAUNCH'}
       </button>
+
+      <p className="text-[10px] text-slate-400">
+        {walletAddress
+          ? `Creator: ${walletAddress.slice(0, 6)}...${walletAddress.slice(-6)}`
+          : 'Connect a wallet in the header before on-chain signing.'}
+      </p>
     </form>
   );
-};
+}
 
 export default DeployTab;
