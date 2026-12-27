@@ -7,6 +7,7 @@ import { SwapTab } from './components/SwapTab';
 import { BottomNav } from './components/BottomNav';
 import { MOCK_TOKENS } from './data/mockTokens';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
+import { getWalletAppKit, isWalletConnectReady } from './lib/walletconnect';
 import { MintToken, NavTab, NetworkCluster, TokenFilter } from './types/mintos';
 
 const FILTERS: Array<{ id: TokenFilter; label: string }> = [
@@ -20,6 +21,16 @@ const FILTERS: Array<{ id: TokenFilter; label: string }> = [
 type SolanaProvider = {
   isPhantom?: boolean;
   connect: () => Promise<{ publicKey?: { toString: () => string } }>;
+};
+
+type AppKitAccountState = {
+  address?: string;
+  isConnected?: boolean;
+};
+
+type AppKitWithAccountSubscription = {
+  open: () => Promise<void> | void;
+  subscribeAccount?: (callback: (account: AppKitAccountState) => void) => (() => void) | void;
 };
 
 declare global {
@@ -106,6 +117,28 @@ export function App() {
       setToast((prev) => (prev === msg ? null : prev));
     }, 3200);
   };
+
+  useEffect(() => {
+    getWalletAppKit();
+  }, []);
+
+  useEffect(() => {
+    const modal = getWalletAppKit() as AppKitWithAccountSubscription | null;
+    if (!modal?.subscribeAccount) return;
+
+    const unsubscribe = modal.subscribeAccount((account) => {
+      if (account?.isConnected && account.address) {
+        setWalletAddress(account.address);
+      } else if (account && account.isConnected === false) {
+        setWalletAddress(null);
+        setSolBalance(null);
+      }
+    });
+
+    return () => {
+      unsubscribe?.();
+    };
+  }, []);
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
@@ -198,6 +231,12 @@ export function App() {
   }, [walletAddress, cluster]);
 
   const handleConnectWallet = async () => {
+    const modal = getWalletAppKit() as AppKitWithAccountSubscription | null;
+    if (modal) {
+      await modal.open();
+      return;
+    }
+
     const provider = window.phantom?.solana ?? window.solana;
     if (!provider?.connect) {
       showToast('Open in Phantom or Trust Wallet browser to connect.');
@@ -380,7 +419,7 @@ export function App() {
                       onClick={() => setActiveTab('deploy')}
                       className="w-full rounded-xl border border-amber-400/30 bg-[#12100A]/90 px-3 py-2.5 text-center text-[11px] font-semibold text-amber-200 hover:border-amber-300/60"
                     >
-                      ✦ BIG BANG Utility: Launch free with 10k $BIGBANG
+                      BIG BANG Utility: Launch free with 10k $BIGBANG
                     </button>
                   </div>
                 </div>
@@ -465,6 +504,12 @@ export function App() {
               <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                 <span className="text-slate-400">RPC Cluster</span>
                 <span className="font-semibold text-cyan-200">{cluster}</span>
+              </div>
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <span className="text-slate-400">WalletConnect</span>
+                <span className="font-semibold text-cyan-200">
+                  {isWalletConnectReady() ? 'Configured' : 'Missing Project ID'}
+                </span>
               </div>
               <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                 <span className="text-slate-400">Supabase Feed</span>
