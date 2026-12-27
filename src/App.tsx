@@ -45,6 +45,23 @@ type SupabaseTokenRow = {
   created_at?: string | null;
 };
 
+function getRpcUrl(cluster: NetworkCluster): string {
+  return cluster === 'devnet'
+    ? 'https://api.devnet.solana.com'
+    : 'https://api.mainnet-beta.solana.com';
+}
+
+async function rpcCall<T>(url: string, method: string, params: unknown[] = []): Promise<T | null> {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  });
+  if (!res.ok) return null;
+  const json = await res.json();
+  return (json?.result ?? null) as T | null;
+}
+
 function mapRowToMintToken(row: SupabaseTokenRow): MintToken {
   const rawStatus = (row.status ?? 'NEW').toUpperCase();
   const status: MintToken['status'] =
@@ -81,7 +98,7 @@ export function App() {
   const [tokens, setTokens] = useState<MintToken[]>(MOCK_TOKENS);
   const [selectedToken, setSelectedToken] = useState<MintToken | null>(MOCK_TOKENS[0] ?? null);
   const [toast, setToast] = useState<string | null>(null);
-  const [tps] = useState<number>(2840);
+  const [tps, setTps] = useState<number>(2840);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -129,6 +146,57 @@ export function App() {
     };
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    const rpcUrl = getRpcUrl(cluster);
+
+    const fetchTps = async () => {
+      try {
+        const samples = await rpcCall<Array<{ numTransactions: number; samplePeriodSecs: number }>>(
+          rpcUrl,
+          'getRecentPerformanceSamples',
+          [1]
+        );
+        const first = samples?.[0];
+        if (!cancelled && first && first.samplePeriodSecs > 0) {
+          setTps(Math.round(first.numTransactions / first.samplePeriodSecs));
+        }
+      } catch {
+        // Keep last known TPS on transient rate limits
+      }
+    };
+
+    fetchTps();
+    const timer = window.setInterval(fetchTps, 20000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [cluster]);
+
+  useEffect(() => {
+    if (!walletAddress) return;
+    let cancelled = false;
+    const rpcUrl = getRpcUrl(cluster);
+
+    const fetchBalance = async () => {
+      try {
+        const result = await rpcCall<{ value?: number }>(rpcUrl, 'getBalance', [walletAddress]);
+        if (!cancelled && typeof result?.value === 'number') {
+          setSolBalance(result.value / 1_000_000_000);
+        }
+      } catch {
+        // Keep current balance if RPC throttles
+      }
+    };
+
+    fetchBalance();
+    return () => {
+      cancelled = true;
+    };
+  }, [walletAddress, cluster]);
+
   const handleConnectWallet = async () => {
     const provider = window.phantom?.solana ?? window.solana;
     if (!provider?.connect) {
@@ -141,7 +209,7 @@ export function App() {
       const pubkey = resp?.publicKey?.toString();
       if (pubkey) {
         setWalletAddress(pubkey);
-        setSolBalance(12.4);
+        setSolBalance(0);
         showToast(`Connected ${pubkey.slice(0, 4)}...${pubkey.slice(-4)}`);
       }
     } catch {
