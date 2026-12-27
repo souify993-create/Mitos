@@ -10,7 +10,7 @@ import { isSupabaseConfigured } from './lib/supabase';
 import { MintToken, NavTab, NetworkCluster, TokenFilter } from './types/mintos';
 
 const FILTERS: Array<{ id: TokenFilter; label: string }> = [
-  { id: 'live', label: 'Live' },
+  { id: 'live', label: 'Live Tokens' },
   { id: 'upcoming', label: 'Upcoming' },
   { id: 'new', label: 'New' },
   { id: 'trendy', label: 'Trendy' },
@@ -71,12 +71,30 @@ export function App() {
     []
   );
 
+  const trendyTokens = useMemo(
+    () =>
+      MOCK_TOKENS.filter(
+        (t) => t.id !== featuredToken?.id && (t.status === 'TRENDY' || t.status === 'LIVE')
+      ),
+    [featuredToken]
+  );
+
+  const newTokens = useMemo(
+    () => MOCK_TOKENS.filter((t) => t.status === 'NEW'),
+    []
+  );
+
+  const upcomingTokens = useMemo(
+    () => MOCK_TOKENS.filter((t) => t.status === 'UPCOMING'),
+    []
+  );
+
   const filteredTokens = useMemo(() => {
     switch (filter) {
       case 'upcoming':
-        return MOCK_TOKENS.filter((t) => t.status === 'UPCOMING');
+        return upcomingTokens;
       case 'new':
-        return MOCK_TOKENS.filter((t) => t.status === 'NEW');
+        return newTokens;
       case 'trendy':
         return MOCK_TOKENS.filter((t) => t.status === 'TRENDY' || t.status === 'ALMOST_OUT');
       case 'almost-out':
@@ -85,7 +103,7 @@ export function App() {
       default:
         return MOCK_TOKENS.filter((t) => t.id !== featuredToken?.id);
     }
-  }, [filter, featuredToken]);
+  }, [filter, featuredToken, upcomingTokens, newTokens]);
 
   const handleTradeToken = (token: MintToken) => {
     setSelectedToken(token);
@@ -98,8 +116,8 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen mintos-grid-bg text-white pb-24">
-      <div className="mx-auto max-w-md">
+    <div className="min-h-screen w-full mintos-grid-bg text-white pb-24 flex justify-center">
+      <div className="w-full max-w-md mx-auto">
         <TopBar
           walletAddress={walletAddress}
           solBalance={solBalance}
@@ -133,7 +151,7 @@ export function App() {
                       key={f.id}
                       type="button"
                       onClick={() => setFilter(f.id)}
-                      className={`shrink-0 rounded-full px-3.5 py-1.5 text-[11px] font-semibold transition ${
+                      className={`shrink-0 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[11px] font-semibold transition ${
                         active
                           ? 'mintos-pill-active text-white'
                           : 'border border-slate-700/80 bg-[#091120]/85 text-slate-300 hover:border-cyan-400/40'
@@ -145,25 +163,88 @@ export function App() {
                 })}
               </div>
 
-              {featuredToken && filter === 'live' && (
-                <TokenCard
-                  token={featuredToken}
-                  featured
-                  onTrade={handleTradeToken}
-                  onViewChart={handleViewChart}
-                />
-              )}
+              {filter === 'live' ? (
+                <div className="space-y-3">
+                  {featuredToken && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1.5 px-1 text-[10px] font-bold tracking-widest text-emerald-300 uppercase">
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                        ALMOST OUT · GRADUATING SOON
+                      </div>
+                      <TokenCard
+                        token={featuredToken}
+                        featured
+                        onTrade={handleTradeToken}
+                        onViewChart={handleViewChart}
+                      />
+                    </div>
+                  )}
 
-              <div className="space-y-2.5">
-                {filteredTokens.map((token) => (
-                  <TokenCard
-                    key={token.id}
-                    token={token}
-                    onTrade={handleTradeToken}
-                    onViewChart={handleViewChart}
-                  />
-                ))}
-              </div>
+                  {trendyTokens.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="px-1 text-[10px] font-bold tracking-widest text-slate-300 uppercase">
+                        TRENDY &amp; LIVE
+                      </div>
+                      {trendyTokens.map((token) => (
+                        <TokenCard
+                          key={token.id}
+                          token={token}
+                          onTrade={handleTradeToken}
+                          onViewChart={handleViewChart}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  {newTokens.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="px-1 text-[10px] font-bold tracking-widest text-slate-300 uppercase">
+                        NEWLY LAUNCHED
+                      </div>
+                      {newTokens.map((token) => (
+                        <TokenCard
+                          key={token.id}
+                          token={token}
+                          onTrade={handleTradeToken}
+                          onViewChart={handleViewChart}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    <div className="px-1 text-[10px] font-bold tracking-widest text-slate-300 uppercase">
+                      UPCOMING / WHITELIST
+                    </div>
+                    {upcomingTokens.map((token) => (
+                      <TokenCard
+                        key={token.id}
+                        token={token}
+                        onTrade={handleTradeToken}
+                        onViewChart={handleViewChart}
+                      />
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('deploy')}
+                      className="w-full rounded-xl border border-amber-400/30 bg-[#12100A]/90 px-3 py-2.5 text-center text-[11px] font-semibold text-amber-200 hover:border-amber-300/60"
+                    >
+                      ✦ BIG BANG Utility: Launch free with 10k $BIGBANG
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {filteredTokens.map((token) => (
+                    <TokenCard
+                      key={token.id}
+                      token={token}
+                      onTrade={handleTradeToken}
+                      onViewChart={handleViewChart}
+                    />
+                  ))}
+                </div>
+              )}
             </>
           )}
 
@@ -229,7 +310,7 @@ export function App() {
 
           {activeTab === 'settings' && (
             <div className="mintos-card rounded-2xl p-4 space-y-3 text-[12px]">
-              <h2 className="text-[15px] font-bold text-white">Engine & PWA Status</h2>
+              <h2 className="text-[15px] font-bold text-white">Engine &amp; PWA Status</h2>
               <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                 <span className="text-slate-400">RPC Cluster</span>
                 <span className="font-semibold text-cyan-200">{cluster}</span>
