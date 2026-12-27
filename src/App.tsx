@@ -45,6 +45,7 @@ type SupabaseTokenRow = {
   symbol: string;
   name: string;
   description?: string | null;
+  image_url?: string | null;
   status?: string | null;
   bonding_curve_pct?: number | null;
   migration_target?: string | null;
@@ -501,25 +502,25 @@ export function App() {
           {activeTab === 'settings' && (
             <div className="mintos-card rounded-2xl p-4 space-y-3 text-[12px]">
               <h2 className="text-[15px] font-bold text-white">Engine &amp; PWA Status</h2>
-              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                <span className="text-slate-400">RPC Cluster</span>
-                <span className="font-semibold text-cyan-200">{cluster}</span>
+              <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-2">
+                <span className="shrink-0 text-slate-400">RPC Cluster</span>
+                <span className="font-semibold text-cyan-200 text-right">{cluster}</span>
               </div>
-              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                <span className="text-slate-400">WalletConnect</span>
-                <span className="font-semibold text-cyan-200">
+              <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-2">
+                <span className="shrink-0 text-slate-400">WalletConnect</span>
+                <span className="font-semibold text-cyan-200 text-right">
                   {isWalletConnectReady() ? 'Configured' : 'Missing Project ID'}
                 </span>
               </div>
-              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                <span className="text-slate-400">Supabase Feed</span>
-                <span className="font-semibold text-white">
+              <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-2">
+                <span className="shrink-0 text-slate-400">Supabase Feed</span>
+                <span className="font-semibold text-white text-right">
                   {isSupabaseConfigured ? 'Connected' : 'Local Mock Fallback'}
                 </span>
               </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-400">Wallet</span>
-                <span className="font-mono text-[11px] text-slate-200">
+              <div className="flex items-start justify-between gap-4">
+                <span className="shrink-0 text-slate-400">Wallet</span>
+                <span className="min-w-0 font-mono text-[11px] text-slate-200 break-all text-right">
                   {walletAddress ?? 'Not connected'}
                 </span>
               </div>
