@@ -1,0 +1,24 @@
+export type TokenFilter = 'live' | 'upcoming' | 'new' | 'trendy' | 'almost-out';
+
+export type NavTab = 'deploy' | 'curves' | 'swap' | 'dex' | 'settings';
+
+export type NetworkCluster = 'mainnet-beta' | 'devnet';
+
+export interface MintToken {
+  id: string;
+  symbol: string;
+  name: string;
+  mintAddress: string;
+  status: 'TRENDY' | 'LIVE' | 'NEW' | 'ALMOST_OUT' | 'UPCOMING';
+  bondingCurvePct: number;
+  migrationTarget: string;
+  priceLabel: string;
+  changePctLabel?: string;
+  marketCapLabel: string;
+  volumeLabel: string;
+  holdersLabel?: string;
+  createdAgo?: string;
+  launchIn?: string;
+  preMintCap?: string;
+  accent?: 'cyan' | 'emerald' | 'amber';
+}
