@@ -44,6 +44,7 @@ type SupabaseTokenRow = {
   id: string;
   symbol: string;
   name: string;
+  mint_address?: string | null;
   description?: string | null;
   image_url?: string | null;
   status?: string | null;
@@ -85,19 +86,23 @@ function mapRowToMintToken(row: SupabaseTokenRow): MintToken {
       ? rawStatus
       : 'NEW';
 
+  const solPrice = Number(row.price_sol ?? 0.0001);
+  const pct = Number(row.price_change_pct ?? 0);
+
   return {
     id: row.id,
     symbol: row.symbol,
     name: row.name,
-    description: row.description ?? '',
+    mintAddress: row.mint_address ?? row.id,
+    imageUrl: row.image_url ?? null,
     status,
     bondingCurvePct: Number(row.bonding_curve_pct ?? 0),
     migrationTarget: row.migration_target ?? 'Raydium Pool Migration',
-    priceSol: Number(row.price_sol ?? 0.0001),
-    priceChangePct: Number(row.price_change_pct ?? 0),
+    priceLabel: `${Number.isFinite(solPrice) ? solPrice : 0.0001} SOL`,
+    changePctLabel: `${pct >= 0 ? '+' : ''}${pct}%`,
     marketCapLabel: row.market_cap_label ?? '$0',
     volumeLabel: row.volume_label ?? '$0',
-    holders: Number(row.holders ?? 0),
+    holdersLabel: row.holders != null ? String(row.holders) : undefined,
   };
 }
 
