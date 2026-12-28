@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowUpDown, Check, ChevronDown, RefreshCw, X } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { getSolanaSignerProvider } from '../lib/walletconnect';
+import { executeDevnetDbcSwap, getDevnetDbcQuote } from '../lib/meteoraDbcSwap';
 import { MintToken, NetworkCluster } from '../types/mintos';
 
 type SwapTabProps = {
@@ -332,6 +333,40 @@ export const SwapTab: React.FC<SwapTabProps> = ({
         ? `${formatNum(minOut)} ${activeToken?.symbol ?? 'USDC'}`
         : `${formatNum(minOut)} SOL`;
 
+    if (cluster === 'devnet' && isLikelySolanaMint(activeToken?.mintAddress)) {
+      setLoadingQuote(true);
+      setStatusNote(null);
+      try {
+        const quote = await getDevnetDbcQuote({
+          mintAddress: activeToken!.mintAddress!,
+          direction,
+          amount: amountInput,
+          slippageBps: Math.round(slippagePct * 100),
+        });
+        const formatQuote = (value: string) =>
+          Number(value).toLocaleString(undefined, { maximumFractionDigits: 6 });
+        setQuoteText(
+          direction === 'buy'
+            ? `${formatQuote(quote.outputAmount)} ${activeToken?.symbol ?? 'TOKEN'}`
+            : `${formatQuote(quote.outputAmount)} SOL`
+        );
+        setMinReceivedText(
+          direction === 'buy'
+            ? `${formatQuote(quote.minimumAmountOut)} ${activeToken?.symbol ?? 'TOKEN'}`
+            : `${formatQuote(quote.minimumAmountOut)} SOL`
+        );
+        setQuoteSource('Meteora DBC · Devnet');
+      } catch (err) {
+        setQuoteText('—');
+        setMinReceivedText('—');
+        setQuoteSource('Meteora DBC · Devnet');
+        setStatusNote(err instanceof Error ? err.message : 'تعذر جلب سعر Meteora من Devnet.');
+      } finally {
+        setLoadingQuote(false);
+      }
+      return;
+    }
+
     const canQueryJupiter =
       cluster === 'mainnet-beta' &&
       isLikelySolanaMint(activeToken?.mintAddress) &&
@@ -468,6 +503,21 @@ export const SwapTab: React.FC<SwapTabProps> = ({
         await recordTradeAttempt(null);
         setStatusNote(
           `التوكن ${activeToken?.symbol ?? 'TOKEN'} حالياً مسجّل في قاعدة البيانات فقط (لا يملك Mint Address منشور على ${cluster} بعد).`
+        );
+        return;
+      }
+
+      if (cluster === 'devnet') {
+        const signature = await executeDevnetDbcSwap({
+          mintAddress: activeToken!.mintAddress!,
+          walletAddress,
+          direction,
+          amount: amountInput,
+          slippageBps: Math.round(slippagePct * 100),
+        });
+        await recordTradeAttempt(signature);
+        setStatusNote(
+          `نجحت معاملة ${direction === 'buy' ? 'الشراء' : 'البيع'} على Meteora Devnet (${signature.slice(0, 8)}...).`
         );
         return;
       }
