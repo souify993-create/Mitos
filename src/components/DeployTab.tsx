@@ -2,6 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { ImagePlus, Rocket, Trash2, UploadCloud } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { NetworkCluster } from '../types/mintos';
+import { Transaction, VersionedTransaction } from '@solana/web3.js';
+import { createOrStageMeteoraDbcToken } from '../lib/meteoraDbc';
+import { getSolanaSignerProvider } from '../lib/walletconnect';
 
 const BUCKET_NAME = 'token-images';
 const MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024; // 2 MB
@@ -102,78 +105,162 @@ export function DeployTab({ walletAddress, cluster, onDeploySuccess }: DeployTab
     setStatusMessage(null);
 
     const trimmedName = name.trim();
-    const cleanSymbol = symbol.trim().toUpperCase().replace(/^\$+/, '');
-    const cleanMintAddress = mintAddressInput.trim() || null;
+    const cleanSymbol = symbol.trim().toUpperCase().replace(/^\\$+/, '');
+    const cleanMintAddress = mintAddressInput.trim() || undefined;
 
-    if (!trimmedName || !cleanSymbol) {
-      setErrorMessage('أدخل اسم التوكن والرمز (Symbol) معاً.');
+    if (trimmedName.length < 2 || cleanSymbol.length < 2) {
+      setErrorMessage('اسم التوكن والرمز يجب أن يحتوي كل منهما على حرفين على الأقل.');
+      return;
+    }
+    if (!walletAddress) {
+      setErrorMessage('اربط محفظة Solana أولاً قبل إطلاق التوكن.');
+      return;
+    }
+    if (!isSupabaseConfigured || !supabase) {
+      setErrorMessage('Supabase غير متصل؛ لا يمكن حفظ إطلاق التوكن بأمان.');
       return;
     }
 
     setIsSubmitting(true);
-
     try {
       let uploadedImageUrl: string | null = null;
+      if (imageFile) uploadedImageUrl = await uploadTokenImage(imageFile, cleanSymbol);
 
-      if (imageFile) {
-        uploadedImageUrl = await uploadTokenImage(imageFile, cleanSymbol);
-      }
+      const result = await createOrStageMeteoraDbcToken({
+        name: trimmedName,
+        symbol: cleanSymbol,
+        description,
+        imageUrl: uploadedImageUrl,
+        creatorAddress: walletAddress,
+        cluster,
+        migrationTarget,
+        existingMintAddress: cleanMintAddress,
+      });
 
-      if (isSupabaseConfigured && supabase) {
-        const fullPayload: Record<string, unknown> = {
-          name: trimmedName,
-          symbol: `$${cleanSymbol}`,
-          description: description.trim() || `${trimmedName} bonding curve launch on MintOS.`,
-          image_url: uploadedImageUrl,
-          creator_wallet: walletAddress,
-          cluster,
-          mint_address: cleanMintAddress,
-          status: 'NEW',
-          bonding_curve_pct: 0,
-          migration_target: migrationTarget,
-          price_sol: 0.0001,
-          price_change_pct: 0,
-          market_cap_label: '$0',
-          volume_label: '$0',
-          holders: 0,
-        };
+      let actualMintAddress: string | null = null;
+      let txSignature: string | null = null;
+      let finalStatus = 'NEW';
+      let finalMessage = result.message;
 
-        const { error: insertError } = await supabase.from('tokens').insert(fullPayload);
-
-        if (insertError) {
-          // توافق خلفي إذا لم تُضف الأعمدة الاختيارية بعد في جدول tokens
-          const minimalPayload = {
-            name: trimmedName,
-            symbol: `$${cleanSymbol}`,
-            description: description.trim() || `${trimmedName} bonding curve launch on MintOS.`,
-            image_url: uploadedImageUrl,
-            status: 'NEW',
-            bonding_curve_pct: 0,
-            migration_target: migrationTarget,
-            price_sol: 0.0001,
-            price_change_pct: 0,
-            market_cap_label: '$0',
-            volume_label: '$0',
-            holders: 0,
-          };
-
-          const { error: fallbackError } = await supabase.from('tokens').insert(minimalPayload);
-          if (fallbackError) {
-            throw new Error(`فشل حفظ التوكن في قاعدة البيانات: ${fallbackError.message}`);
-          }
+      if (result.unsignedTxBase64) {
+        if (!result.mintAddress) {
+          throw new Error('الخادم أعاد معاملة دون Mint Address؛ أوقفنا التوقيع لحماية بياناتك.');
         }
+        const provider = getSolanaSignerProvider() as {
+          signTransaction?: (transaction: unknown) => Promise<unknown>;
+          request?: (args: { method: string; params?: unknown }) => Promise<unknown>;
+        } | null;
+        if (!provider) throw new Error('لم أتمكن من الوصول إلى محفظة التوقيع.');
+
+        const bytes = Uint8Array.from(atob(result.unsignedTxBase64), (char) => char.charCodeAt(0));
+        let unsignedTransaction: Transaction | VersionedTransaction;
+        try {
+          unsignedTransaction = VersionedTransaction.deserialize(bytes);
+        } catch {
+          unsignedTransaction = Transaction.from(bytes);
+        }
+
+        let signedBytes: Uint8Array;
+        if (provider.signTransaction) {
+          const signed = await provider.signTransaction(unsignedTransaction);
+          if (signed instanceof VersionedTransaction) {
+            signedBytes = signed.serialize();
+          } else if (signed instanceof Transaction) {
+            signedBytes = signed.serialize({ requireAllSignatures: false, verifySignatures: false });
+          } else {
+            throw new Error('المحفظة أعادت صيغة توقيع غير مدعومة.');
+          }
+        } else if (provider.request) {
+          const signedResult = await provider.request({
+            method: 'solana_signTransaction',
+            params: { transaction: result.unsignedTxBase64 },
+          });
+          const signedBase64 = typeof signedResult === 'string'
+            ? signedResult
+            : (signedResult as { signedTransaction?: string; transaction?: string })?.signedTransaction
+              ?? (signedResult as { transaction?: string })?.transaction;
+          if (!signedBase64) throw new Error('المحفظة لم تُرجع المعاملة الموقعة.');
+          signedBytes = Uint8Array.from(atob(signedBase64), (char) => char.charCodeAt(0));
+        } else {
+          throw new Error('هذه المحفظة لا تدعم signTransaction أو solana_signTransaction.');
+        }
+
+        const rpcUrl = cluster === 'devnet'
+          ? 'https://api.devnet.solana.com'
+          : 'https://api.mainnet-beta.solana.com';
+        const sendResponse = await fetch(rpcUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'sendTransaction',
+            params: [btoa(String.fromCharCode(...signedBytes)), { encoding: 'base64', preflightCommitment: 'confirmed' }],
+          }),
+        });
+        const sendPayload = await sendResponse.json() as { result?: string; error?: { message?: string } };
+        if (!sendResponse.ok || sendPayload.error || !sendPayload.result) {
+          throw new Error(sendPayload.error?.message || 'فشل إرسال المعاملة إلى Solana.');
+        }
+        txSignature = sendPayload.result;
+
+        const confirmResponse = await fetch(rpcUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 2,
+            method: 'getSignatureStatuses',
+            params: [[txSignature], { searchTransactionHistory: true }],
+          }),
+        });
+        const confirmPayload = await confirmResponse.json() as {
+          result?: { value?: Array<{ confirmationStatus?: string; err?: unknown } | null> };
+        };
+        const signatureStatus = confirmPayload.result?.value?.[0];
+        if (!signatureStatus || signatureStatus.err || !['confirmed', 'finalized'].includes(signatureStatus.confirmationStatus || '')) {
+          throw new Error(`تم إرسال المعاملة (${txSignature}) لكن لم نتأكد بعد من تأكيدها. لم نحفظ Mint كإطلاق مكتمل.`);
+        }
+        actualMintAddress = result.mintAddress;
+        finalMessage = `تم تأكيد معاملة الإطلاق على ${cluster}. Mint: ${actualMintAddress}`;
+      } else if (result.mode === 'onchain' && result.mintAddress) {
+        actualMintAddress = result.mintAddress;
+        finalMessage = result.message;
+      } else {
+        finalStatus = 'UPCOMING';
+        finalMessage = result.message || 'تم حفظ الإطلاق كمسودة فقط؛ لم يتم إنشاء Mint على البلوكشين.';
       }
 
-      setStatusMessage(`تم تجهيز $${cleanSymbol} على شبكة ${cluster}.`);
+      const payload = {
+        name: trimmedName,
+        symbol: `$${cleanSymbol}`,
+        description: description.trim() || `${trimmedName} Meteora DBC launch on MintOS.`,
+        image_url: uploadedImageUrl,
+        creator_wallet: walletAddress,
+        cluster,
+        mint_address: actualMintAddress,
+        status: finalStatus,
+        bonding_curve_pct: 0,
+        migration_target: migrationTarget,
+        price_sol: 0.0001,
+        price_change_pct: 0,
+        market_cap_label: '$0',
+        volume_label: '$0',
+        holders: 0,
+      };
+
+      const { error: insertError } = await supabase.from('tokens').insert(payload);
+      if (insertError) throw new Error(`فشل حفظ سجل الإطلاق في Supabase: ${insertError.message}`);
+
+      setStatusMessage(finalMessage);
       onDeploySuccess?.({
         symbol: `$${cleanSymbol}`,
         name: trimmedName,
         imageUrl: uploadedImageUrl,
-        mintAddress: cleanMintAddress,
+        mintAddress: actualMintAddress,
         cluster,
         creatorWallet: walletAddress,
       });
-
       setName('');
       setSymbol('');
       setDescription('');
@@ -323,7 +410,7 @@ export function DeployTab({ walletAddress, cluster, onDeploySuccess }: DeployTab
         disabled={isSubmitting}
         className="w-full rounded-xl bg-gradient-to-b from-white via-sky-100 to-sky-200 py-2.5 text-[12px] font-bold tracking-wider text-slate-950 disabled:opacity-60"
       >
-        {isSubmitting ? 'UPLOADING & STAGING...' : 'STAGE TOKEN LAUNCH'}
+        {isSubmitting ? 'PREPARING & SIGNING...' : 'LAUNCH TOKEN'}
       </button>
 
       <p className="text-[10px] text-slate-400">
