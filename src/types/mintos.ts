@@ -22,4 +22,5 @@ export interface MintToken {
   launchIn?: string;
   preMintCap?: string;
   accent?: 'cyan' | 'emerald' | 'amber';
+  cluster?: NetworkCluster;
 }
