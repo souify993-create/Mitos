@@ -6,10 +6,19 @@ import { NetworkCluster } from '../types/mintos';
 const BUCKET_NAME = 'token-images';
 const MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024; // 2 MB
 
+type DeploySuccessPayload = {
+  symbol: string;
+  name: string;
+  imageUrl: string | null;
+  mintAddress?: string | null;
+  cluster: NetworkCluster;
+  creatorWallet: string | null;
+};
+
 type DeployTabProps = {
   walletAddress: string | null;
   cluster: NetworkCluster;
-  onDeploySuccess?: (payload: { symbol: string; name: string; imageUrl: string | null }) => void;
+  onDeploySuccess?: (payload: DeploySuccessPayload) => void;
 };
 
 export function DeployTab({ walletAddress, cluster, onDeploySuccess }: DeployTabProps) {
@@ -17,6 +26,7 @@ export function DeployTab({ walletAddress, cluster, onDeploySuccess }: DeployTab
   const [symbol, setSymbol] = useState('');
   const [description, setDescription] = useState('');
   const [migrationTarget, setMigrationTarget] = useState('Raydium Pool Migration');
+  const [mintAddressInput, setMintAddressInput] = useState('');
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -47,13 +57,13 @@ export function DeployTab({ walletAddress, cluster, onDeploySuccess }: DeployTab
     }
 
     if (!file.type.startsWith('image/')) {
-      setErrorMessage('Select a PNG, JPG, WEBP, or GIF image file.');
+      setErrorMessage('اختر ملف صورة بصيغة PNG أو JPG أو WEBP أو GIF.');
       event.target.value = '';
       return;
     }
 
     if (file.size > MAX_FILE_SIZE_BYTES) {
-      setErrorMessage('Image must be 2 MB or smaller.');
+      setErrorMessage('حجم الصورة يجب أن يكون 2 MB أو أقل.');
       event.target.value = '';
       return;
     }
@@ -79,7 +89,7 @@ export function DeployTab({ walletAddress, cluster, onDeploySuccess }: DeployTab
       });
 
     if (uploadError) {
-      throw new Error(`Image upload failed: ${uploadError.message}`);
+      throw new Error(`فشل رفع الصورة: ${uploadError.message}`);
     }
 
     const { data } = supabase.storage.from(BUCKET_NAME).getPublicUrl(filePath);
@@ -93,9 +103,10 @@ export function DeployTab({ walletAddress, cluster, onDeploySuccess }: DeployTab
 
     const trimmedName = name.trim();
     const cleanSymbol = symbol.trim().toUpperCase().replace(/^\$+/, '');
+    const cleanMintAddress = mintAddressInput.trim() || null;
 
     if (!trimmedName || !cleanSymbol) {
-      setErrorMessage('Enter both a token name and ticker symbol.');
+      setErrorMessage('أدخل اسم التوكن والرمز (Symbol) معاً.');
       return;
     }
 
@@ -109,11 +120,14 @@ export function DeployTab({ walletAddress, cluster, onDeploySuccess }: DeployTab
       }
 
       if (isSupabaseConfigured && supabase) {
-        const payload = {
+        const fullPayload: Record<string, unknown> = {
           name: trimmedName,
           symbol: `$${cleanSymbol}`,
           description: description.trim() || `${trimmedName} bonding curve launch on MintOS.`,
           image_url: uploadedImageUrl,
+          creator_wallet: walletAddress,
+          cluster,
+          mint_address: cleanMintAddress,
           status: 'NEW',
           bonding_curve_pct: 0,
           migration_target: migrationTarget,
@@ -124,31 +138,49 @@ export function DeployTab({ walletAddress, cluster, onDeploySuccess }: DeployTab
           holders: 0,
         };
 
-        const { error: insertError } = await supabase.from('tokens').insert(payload);
+        const { error: insertError } = await supabase.from('tokens').insert(fullPayload);
 
         if (insertError) {
-          // Fallback if the tokens table has not added image_url yet
-          const { image_url: _omitted, ...fallbackPayload } = payload;
-          const { error: fallbackError } = await supabase.from('tokens').insert(fallbackPayload);
+          // توافق خلفي إذا لم تُضف الأعمدة الاختيارية بعد في جدول tokens
+          const minimalPayload = {
+            name: trimmedName,
+            symbol: `$${cleanSymbol}`,
+            description: description.trim() || `${trimmedName} bonding curve launch on MintOS.`,
+            image_url: uploadedImageUrl,
+            status: 'NEW',
+            bonding_curve_pct: 0,
+            migration_target: migrationTarget,
+            price_sol: 0.0001,
+            price_change_pct: 0,
+            market_cap_label: '$0',
+            volume_label: '$0',
+            holders: 0,
+          };
+
+          const { error: fallbackError } = await supabase.from('tokens').insert(minimalPayload);
           if (fallbackError) {
-            throw new Error(`Database insert failed: ${fallbackError.message}`);
+            throw new Error(`فشل حفظ التوكن في قاعدة البيانات: ${fallbackError.message}`);
           }
         }
       }
 
-      setStatusMessage(`Staged $${cleanSymbol} on ${cluster}.`);
+      setStatusMessage(`تم تجهيز $${cleanSymbol} على شبكة ${cluster}.`);
       onDeploySuccess?.({
         symbol: `$${cleanSymbol}`,
         name: trimmedName,
         imageUrl: uploadedImageUrl,
+        mintAddress: cleanMintAddress,
+        cluster,
+        creatorWallet: walletAddress,
       });
 
       setName('');
       setSymbol('');
       setDescription('');
+      setMintAddressInput('');
       setImageFile(null);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to stage token deployment.';
+      const message = err instanceof Error ? err.message : 'تعذر تجهيز إطلاق التوكن.';
       setErrorMessage(message);
     } finally {
       setIsSubmitting(false);
@@ -238,6 +270,17 @@ export function DeployTab({ walletAddress, cluster, onDeploySuccess }: DeployTab
           />
         </label>
       </div>
+
+      <label className="block space-y-1 text-[11px]">
+        <span className="text-slate-300 font-medium">Mint Address (Optional)</span>
+        <input
+          type="text"
+          value={mintAddressInput}
+          onChange={(e) => setMintAddressInput(e.target.value)}
+          placeholder="Solana SPL Mint pubkey (if already minted)"
+          className="w-full rounded-xl border border-slate-700/80 bg-[#050A14] px-3 py-2 font-mono text-[11px] text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+        />
+      </label>
 
       <label className="block space-y-1 text-[11px]">
         <span className="text-slate-300 font-medium">Migration Target</span>
