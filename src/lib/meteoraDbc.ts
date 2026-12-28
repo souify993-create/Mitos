@@ -1,4 +1,4 @@
-import { NetworkCluster } from '../types/mintos';
+import type { NetworkCluster } from '../types/mintos';
 
 export type MeteoraDeployInput = {
   name: string;
@@ -15,23 +15,22 @@ export type MeteoraDeployResult = {
   mode: 'onchain' | 'staged';
   mintAddress: string | null;
   poolAddress: string | null;
+  unsignedTxBase64: string | null;
   txSignature: string | null;
+  cluster: NetworkCluster;
+  migrationTarget: string;
   message: string;
 };
 
 const BASE58_MINT_REGEX = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const METEORA_DBC_ENDPOINT = '/api/meteora/dbc/create';
 
 export function isValidSolanaMint(value?: string | null): boolean {
-  if (!value) return false;
-  return BASE58_MINT_REGEX.test(value.trim());
+  return Boolean(value && BASE58_MINT_REGEX.test(value.trim()));
 }
 
-const METEORA_DBC_ENDPOINT = (
-  import.meta.env.VITE_METEORA_DBC_API_URL || '/api/meteora/dbc/create'
-).trim();
-
 export async function createOrStageMeteoraDbcToken(
-  input: MeteoraDeployInput
+  input: MeteoraDeployInput,
 ): Promise<MeteoraDeployResult> {
   const cleanExistingMint = input.existingMintAddress?.trim();
   if (cleanExistingMint && isValidSolanaMint(cleanExistingMint)) {
@@ -39,62 +38,57 @@ export async function createOrStageMeteoraDbcToken(
       mode: 'onchain',
       mintAddress: cleanExistingMint,
       poolAddress: null,
+      unsignedTxBase64: null,
       txSignature: null,
+      cluster: input.cluster,
+      migrationTarget: input.migrationTarget,
       message: `تم ربط Mint Address موجود مسبقاً (${cleanExistingMint.slice(0, 8)}...).`,
     };
   }
 
-  try {
-    const res = await fetch(METEORA_DBC_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: input.name.trim(),
-        symbol: input.symbol.trim(),
-        description: input.description?.trim() || '',
-        imageUrl: input.imageUrl || null,
-        creatorAddress: input.creatorAddress,
-        cluster: input.cluster,
-        migrationTarget: input.migrationTarget,
-      }),
-    });
+  const response = await fetch(METEORA_DBC_ENDPOINT, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: input.name.trim(),
+      symbol: input.symbol.trim(),
+      description: input.description?.trim() || '',
+      imageUrl: input.imageUrl || null,
+      creatorAddress: input.creatorAddress,
+      cluster: input.cluster,
+      migrationTarget: input.migrationTarget,
+    }),
+  });
 
-    if (!res.ok) {
-      return {
-        mode: 'staged',
-        mintAddress: null,
-        poolAddress: null,
-        txSignature: null,
-        message: `تم تجهيز الإطلاق في قاعدة البيانات (مسار Meteora DBC الخادمي غير مفعّل بعد: ${res.status}).`,
-      };
-    }
+  const data = (await response.json().catch(() => ({}))) as {
+    mintAddress?: string | null;
+    poolAddress?: string | null;
+    unsignedTxBase64?: string | null;
+    staged?: boolean;
+    cluster?: NetworkCluster;
+    migrationTarget?: string;
+    message?: string;
+    error?: string;
+  };
 
-    const data = (await res.json()) as {
-      mintAddress?: string;
-      poolAddress?: string;
-      txSignature?: string;
-      unsignedTxBase64?: string;
-    };
-
-    const mint = isValidSolanaMint(data.mintAddress) ? data.mintAddress!.trim() : null;
-
-    return {
-      mode: mint ? 'onchain' : 'staged',
-      mintAddress: mint,
-      poolAddress: data.poolAddress ?? null,
-      txSignature: data.txSignature ?? null,
-      message: mint
-        ? `تم إنشاء التوكن وربط Mint (${mint.slice(0, 8)}...) على ${input.cluster}.`
-        : 'تم تجهيز مسودة Meteora DBC بانتظار التوقيع النهائي.',
-    };
-  } catch {
-    return {
-      mode: 'staged',
-      mintAddress: null,
-      poolAddress: null,
-      txSignature: null,
-      message:
-        'تم حفظ التوكن كمسودة (staged) في Supabase؛ أضف مسار /api/meteora/dbc/create لتوليد Mint حقيقي.',
-    };
+  if (!response.ok && response.status !== 202) {
+    throw new Error(data.error || `Meteora DBC request failed (${response.status})`);
   }
+
+  const mintAddress = isValidSolanaMint(data.mintAddress) ? data.mintAddress!.trim() : null;
+  const hasUnsignedTransaction = Boolean(data.unsignedTxBase64);
+  const mode = mintAddress && hasUnsignedTransaction && !data.staged ? 'onchain' : 'staged';
+
+  return {
+    mode,
+    mintAddress,
+    poolAddress: data.poolAddress ?? null,
+    unsignedTxBase64: data.unsignedTxBase64 ?? null,
+    txSignature: null,
+    cluster: data.cluster ?? input.cluster,
+    migrationTarget: data.migrationTarget ?? input.migrationTarget,
+    message: data.message || (mode === 'onchain'
+      ? 'تم تجهيز معاملة Meteora DBC للتوقيع.'
+      : 'تم تجهيز الإطلاق كمسودة؛ لم يتم إنشاء Mint على البلوكشين.'),
+  };
 }
