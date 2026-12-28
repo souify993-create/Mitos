@@ -4,6 +4,7 @@ import {
   buildCurve,
   CollectFeeMode,
   DynamicBondingCurveClient,
+  deriveDbcPoolAddress,
   MigrationFeeOption,
   MigrationOption,
   TokenAuthorityOption,
@@ -81,7 +82,7 @@ export type MeteoraDbcLaunchInput = {
 
 export type MeteoraDbcLaunchResult = {
   mintAddress: string;
-  poolAddress: null;
+  poolAddress: string;
   configAddress: string;
   configSignature: string;
   poolSignature: string;
@@ -194,7 +195,7 @@ export async function launchMeteoraDbcToken(
 
   return {
     mintAddress: mintKeypair.publicKey.toBase58(),
-    poolAddress: null,
+    poolAddress: deriveDbcPoolAddress(WRAPPED_SOL_MINT, mintKeypair.publicKey, configKeypair.publicKey).toBase58(),
     configAddress: configKeypair.publicKey.toBase58(),
     configSignature,
     poolSignature,
