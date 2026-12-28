@@ -1,4 +1,5 @@
 name: Build and deploy Mitos to Cloudflare Workers
+# Rebuild after refreshing the PWA service-worker cache version
 
 on:
   push:
