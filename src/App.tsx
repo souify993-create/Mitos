@@ -546,8 +546,10 @@ export function App() {
             <DeployTab
               walletAddress={walletAddress}
               cluster={cluster}
-              onDeploySuccess={({ symbol }) => {
-                showToast(`Staged ${symbol} for bonding curve deployment`);
+              onDeploySuccess={({ symbol, mintAddress, cluster: deployedCluster }) => {
+                showToast(mintAddress
+                  ? `${symbol} launched on ${deployedCluster}`
+                  : `${symbol} saved as a staged draft; no on-chain mint was created`);
                 void loadTokens();
               }}
             />
