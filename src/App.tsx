@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Copy, RefreshCw } from 'lucide-react';
 import { TopBar } from './components/TopBar';
 import { MintLogo } from './components/MintLogo';
 import { TokenCard } from './components/TokenCard';
@@ -7,7 +8,7 @@ import { SwapTab } from './components/SwapTab';
 import { BottomNav } from './components/BottomNav';
 import { MOCK_TOKENS } from './data/mockTokens';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
-import { getWalletAppKit, isWalletConnectReady } from './lib/walletconnect';
+import { getWalletAppKit, isWalletConnectReady, switchWalletCluster } from './lib/walletconnect';
 import { MintToken, NavTab, NetworkCluster, TokenFilter } from './types/mintos';
 
 const FILTERS: Array<{ id: TokenFilter; label: string }> = [
@@ -58,6 +59,20 @@ type SupabaseTokenRow = {
   created_at?: string | null;
 };
 
+type TradeRow = {
+  id: string;
+  token_id?: string | null;
+  symbol: string;
+  wallet_address: string;
+  cluster: string;
+  side: 'buy' | 'sell' | string;
+  amount_in: number | string;
+  slippage_pct: number | string;
+  tx_signature?: string | null;
+  status: string;
+  created_at: string;
+};
+
 function getRpcUrl(cluster: NetworkCluster): string {
   return cluster === 'devnet'
     ? 'https://api.devnet.solana.com'
@@ -106,6 +121,12 @@ function mapRowToMintToken(row: SupabaseTokenRow): MintToken {
   };
 }
 
+function shortAddr(addr?: string | null): string {
+  if (!addr) return '—';
+  if (addr.length <= 12) return addr;
+  return `${addr.slice(0, 6)}...${addr.slice(-4)}`;
+}
+
 export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('curves');
   const [filter, setFilter] = useState<TokenFilter>('live');
@@ -114,6 +135,8 @@ export function App() {
   const [solBalance, setSolBalance] = useState<number | null>(null);
   const [tokens, setTokens] = useState<MintToken[]>(MOCK_TOKENS);
   const [selectedToken, setSelectedToken] = useState<MintToken | null>(MOCK_TOKENS[0] ?? null);
+  const [trades, setTrades] = useState<TradeRow[]>([]);
+  const [loadingTrades, setLoadingTrades] = useState<boolean>(false);
   const [toast, setToast] = useState<string | null>(null);
   const [tps, setTps] = useState<number>(2840);
 
@@ -123,6 +146,44 @@ export function App() {
       setToast((prev) => (prev === msg ? null : prev));
     }, 3200);
   };
+
+  const loadTokens = useCallback(async () => {
+    if (!isSupabaseConfigured || !supabase) return;
+
+    const { data, error } = await supabase
+      .from('tokens')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error || !data || data.length === 0) return;
+
+    const mapped = (data as SupabaseTokenRow[]).map(mapRowToMintToken);
+    setTokens(mapped);
+    setSelectedToken((prev) => {
+      if (!prev) return mapped[0] ?? null;
+      return mapped.find((t) => t.id === prev.id) ?? mapped[0] ?? null;
+    });
+  }, []);
+
+  const loadTrades = useCallback(async () => {
+    if (!isSupabaseConfigured || !supabase) return;
+
+    setLoadingTrades(true);
+    try {
+      const { data, error } = await supabase
+        .from('trades')
+        .select('*')
+        .eq('cluster', cluster)
+        .order('created_at', { ascending: false })
+        .limit(20);
+
+      if (!error && Array.isArray(data)) {
+        setTrades(data as TradeRow[]);
+      }
+    } finally {
+      setLoadingTrades(false);
+    }
+  }, [cluster]);
 
   useEffect(() => {
     getWalletAppKit();
@@ -151,22 +212,12 @@ export function App() {
 
     let cancelled = false;
 
-    const loadTokens = async () => {
-      const { data, error } = await supabase
-        .from('tokens')
-        .select('*')
-        .order('created_at', { ascending: false });
-
-      if (cancelled || error) return;
-
-      if (data && data.length > 0) {
-        const mapped = (data as SupabaseTokenRow[]).map(mapRowToMintToken);
-        setTokens(mapped);
-        setSelectedToken((prev) => prev ?? mapped[0] ?? null);
-      }
+    const run = async () => {
+      if (cancelled) return;
+      await loadTokens();
     };
 
-    loadTokens();
+    run();
 
     const channel = supabase
       .channel('mintos-tokens-live')
@@ -183,7 +234,36 @@ export function App() {
       cancelled = true;
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [loadTokens]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+
+    let cancelled = false;
+
+    const run = async () => {
+      if (cancelled) return;
+      await loadTrades();
+    };
+
+    run();
+
+    const channel = supabase
+      .channel(`mintos-trades-${cluster}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'trades' },
+        () => {
+          loadTrades();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      supabase.removeChannel(channel);
+    };
+  }, [cluster, loadTrades]);
 
   useEffect(() => {
     let cancelled = false;
@@ -301,6 +381,13 @@ export function App() {
     }
   }, [filter, tokens, featuredToken, upcomingTokens, newTokens]);
 
+  const tokenTrades = useMemo(() => {
+    if (!selectedToken) return trades;
+    const sym = selectedToken.symbol.toUpperCase();
+    const matched = trades.filter((tr) => tr.symbol?.toUpperCase() === sym);
+    return matched.length > 0 ? matched : trades;
+  }, [trades, selectedToken]);
+
   const handleTradeToken = (token: MintToken) => {
     setSelectedToken(token);
     setActiveTab('swap');
@@ -309,6 +396,15 @@ export function App() {
   const handleViewChart = (token: MintToken) => {
     setSelectedToken(token);
     setActiveTab('dex');
+  };
+
+  const handleCopyMint = async (value: string) => {
+    try {
+      await navigator.clipboard?.writeText(value);
+      showToast('Copied mint / identifier');
+    } catch {
+      showToast('Unable to copy');
+    }
   };
 
   return (
@@ -324,6 +420,7 @@ export function App() {
             const next: NetworkCluster =
               cluster === 'mainnet-beta' ? 'devnet' : 'mainnet-beta';
             setCluster(next);
+            void switchWalletCluster(next);
             showToast(`Switched RPC cluster to ${next}`);
           }}
         />
@@ -448,9 +545,10 @@ export function App() {
             <DeployTab
               walletAddress={walletAddress}
               cluster={cluster}
-              onDeploySuccess={({ symbol }) =>
-                showToast(`Staged ${symbol} for bonding curve deployment`)
-              }
+              onDeploySuccess={({ symbol }) => {
+                showToast(`Staged ${symbol} for bonding curve deployment`);
+                void loadTokens();
+              }}
             />
           )}
 
@@ -464,17 +562,26 @@ export function App() {
           )}
 
           {activeTab === 'dex' && (
-            <div className="mintos-card rounded-2xl p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-[15px] font-bold text-white">
-                    {selectedToken?.symbol ?? '$SOLARIS'} Bonding Telemetry
-                  </h2>
-                  <p className="text-[11px] text-slate-400">
-                    {selectedToken?.migrationTarget ?? 'Raydium Pool Migration'}
-                  </p>
+            <div className="mintos-card rounded-2xl p-4 space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {selectedToken?.imageUrl ? (
+                    <img
+                      src={selectedToken.imageUrl}
+                      alt={selectedToken.name}
+                      className="h-10 w-10 rounded-full border border-sky-300/25 object-cover bg-[#0E1E36] shrink-0"
+                    />
+                  ) : null}
+                  <div className="min-w-0">
+                    <h2 className="text-[15px] font-bold text-white truncate">
+                      {selectedToken?.symbol ?? '$SOLARIS'} Bonding Telemetry
+                    </h2>
+                    <p className="text-[11px] text-slate-400 truncate">
+                      {selectedToken?.migrationTarget ?? 'Raydium Pool Migration'} · {cluster}
+                    </p>
+                  </div>
                 </div>
-                <span className="rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300">
+                <span className="rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300 shrink-0">
                   {selectedToken?.bondingCurvePct ?? 94}%
                 </span>
               </div>
@@ -492,6 +599,81 @@ export function App() {
                     {selectedToken?.volumeLabel ?? '$34.2K'}
                   </div>
                 </div>
+                <div className="rounded-xl border border-sky-300/15 bg-[#050A14] p-3">
+                  <div className="text-[10px] text-slate-400">Est. Price</div>
+                  <div className="mt-0.5 font-bold text-cyan-200 tabular-nums">
+                    {selectedToken?.priceLabel ?? '0.0001 SOL'}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-sky-300/15 bg-[#050A14] p-3">
+                  <div className="text-[10px] text-slate-400">Mint / ID</div>
+                  <button
+                    type="button"
+                    onClick={() => selectedToken?.mintAddress && void handleCopyMint(selectedToken.mintAddress)}
+                    className="mt-0.5 inline-flex items-center gap-1 font-mono text-[11px] text-slate-200 hover:text-cyan-200"
+                  >
+                    <span>{shortAddr(selectedToken?.mintAddress)}</span>
+                    <Copy className="h-3 w-3 text-slate-400" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold tracking-wider text-slate-300 uppercase">
+                    Recent Trades ({cluster})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void loadTrades()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-[#050A14] px-2 py-1 text-[10px] text-cyan-200 hover:border-cyan-400/40"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${loadingTrades ? 'animate-spin' : ''}`} />
+                    <span>Refresh</span>
+                  </button>
+                </div>
+
+                {!isSupabaseConfigured ? (
+                  <div className="rounded-xl border border-slate-800 bg-[#050A14] p-3 text-[11px] text-slate-400">
+                    Supabase not configured; showing local fallback telemetry.
+                  </div>
+                ) : tokenTrades.length === 0 ? (
+                  <div className="rounded-xl border border-slate-800 bg-[#050A14] p-3 text-[11px] text-slate-400">
+                    No trades recorded on {cluster} yet. Stage a swap in the Swap tab to test.
+                  </div>
+                ) : (
+                  <div className="max-h-48 overflow-y-auto space-y-1.5">
+                    {tokenTrades.map((tr) => (
+                      <div
+                        key={tr.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-[#050A14] px-3 py-2 text-[11px]"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`font-bold uppercase ${
+                                tr.side === 'buy' ? 'text-emerald-300' : 'text-amber-300'
+                              }`}
+                            >
+                              {tr.side}
+                            </span>
+                            <span className="font-semibold text-white">{tr.symbol}</span>
+                            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] text-slate-300">
+                              {tr.status}
+                            </span>
+                          </div>
+                          <div className="font-mono text-[10px] text-slate-400 truncate">
+                            {shortAddr(tr.wallet_address)}
+                          </div>
+                        </div>
+                        <div className="text-right tabular-nums shrink-0">
+                          <div className="font-semibold text-cyan-200">{tr.amount_in}</div>
+                          <div className="text-[10px] text-slate-400">{tr.slippage_pct}% slip</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <button
