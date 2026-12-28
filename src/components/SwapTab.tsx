@@ -111,8 +111,7 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-async function sendRawTxViaRpc(rawBytes: Uint8Array): Promise<string> {
-  const base64Tx = bytesToBase64(rawBytes);
+async function sendBase64TxViaRpc(base64Tx: string): Promise<string> {
   const res = await fetch(DEFAULT_MAINNET_RPC, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -156,25 +155,40 @@ async function signAndSendJupiterTransaction(
 ): Promise<string> {
   const txBytes = base64ToBytes(swapTransactionBase64);
 
-  // 1) محاولة فك VersionedTransaction عبر @solana/web3.js إن كانت متوفرة
-  let txObject: unknown = txBytes;
-  try {
-    const web3 = (await import('@solana/web3.js')) as {
-      VersionedTransaction?: { deserialize: (bytes: Uint8Array) => unknown };
-    };
-    if (web3?.VersionedTransaction?.deserialize) {
-      txObject = web3.VersionedTransaction.deserialize(txBytes);
+  // 1) مسار WalletConnect / RPC المباشر بـ base64 (بدون Buffer)
+  if (signer.request) {
+    for (const method of ['solana_signAndSendTransaction', 'solana_signTransaction']) {
+      try {
+        const res = await signer.request({
+          method,
+          params: { transaction: swapTransactionBase64 },
+        });
+        if (typeof res === 'string') {
+          return method === 'solana_signAndSendTransaction'
+            ? res
+            : sendBase64TxViaRpc(res);
+        }
+        if (res && typeof res === 'object') {
+          const obj = res as {
+            signature?: string;
+            signedTransaction?: string;
+            transaction?: string;
+          };
+          if (obj.signature) return obj.signature;
+          const signedBase64 = obj.signedTransaction || obj.transaction;
+          if (signedBase64) return sendBase64TxViaRpc(signedBase64);
+        }
+      } catch {
+        // جرّب الطريقة التالية
+      }
     }
-  } catch {
-    // نكمل بـ txBytes أو request
   }
 
-  // 2) المسار المفضل على المحافظ: signTransaction ثم sendRawTxViaRpc
+  // 2) signTransaction مع Uint8Array (بدون web3.js / Buffer)
   if (signer.signTransaction) {
-    const signed = await signer.signTransaction(txObject);
-
+    const signed = await signer.signTransaction(txBytes);
     if (signed instanceof Uint8Array) {
-      return sendRawTxViaRpc(signed);
+      return sendBase64TxViaRpc(bytesToBase64(signed));
     }
     if (
       signed &&
@@ -182,52 +196,22 @@ async function signAndSendJupiterTransaction(
       'serialize' in signed &&
       typeof (signed as SerializableTx).serialize === 'function'
     ) {
-      return sendRawTxViaRpc((signed as SerializableTx).serialize());
+      return sendBase64TxViaRpc(bytesToBase64((signed as SerializableTx).serialize()));
     }
     if (typeof signed === 'string') {
-      return sendRawTxViaRpc(base64ToBytes(signed));
+      return sendBase64TxViaRpc(signed);
     }
   }
 
-  // 3) محاولة عبر RPC provider request (solana_signTransaction)
-  if (signer.request) {
-    try {
-      const signedReq = await signer.request({
-        method: 'solana_signTransaction',
-        params: { transaction: swapTransactionBase64 },
-      });
-
-      if (typeof signedReq === 'string') {
-        return sendRawTxViaRpc(base64ToBytes(signedReq));
-      }
-      if (signedReq && typeof signedReq === 'object') {
-        const obj = signedReq as {
-          signedTransaction?: string;
-          transaction?: string;
-          signature?: string;
-        };
-        const raw = obj.signedTransaction || obj.transaction;
-        if (raw) {
-          return sendRawTxViaRpc(base64ToBytes(raw));
-        }
-        if (obj.signature) {
-          return obj.signature;
-        }
-      }
-    } catch {
-      // نجرّب signAndSendTransaction كخيار أخير
-    }
-  }
-
-  // 4) سقوط أخير لمحافظ تدعم signAndSendTransaction مباشرة بكائن مفكوك
+  // 3) سقوط أخير لمحافظ تقبل Uint8Array في signAndSendTransaction
   if (signer.signAndSendTransaction) {
-    const result = await signer.signAndSendTransaction(txObject);
+    const result = await signer.signAndSendTransaction(txBytes);
     const sig = typeof result === 'string' ? result : result?.signature;
     if (sig) return sig;
   }
 
   throw new Error(
-    'المحفظة المتصلة لم تدعم توقيع المعاملة بالصيغة المطلوبة. جرّب فتح الموقع داخل متصفح المحفظة مباشرة.'
+    'المحفظة المتصلة لم تدعم توقيع/إرسال المعاملة. افتح mitos.idhemzirah.workers.dev داخل متصفح المحفظة أو تحقق من رصيد SOL للرسوم.'
   );
 }
 
