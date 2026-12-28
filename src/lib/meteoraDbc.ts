@@ -46,19 +46,6 @@ export async function createOrStageMeteoraDbcToken(
     };
   }
 
-  if (input.cluster !== 'devnet') {
-    return {
-      mode: 'staged',
-      mintAddress: null,
-      poolAddress: null,
-      unsignedTxBase64: null,
-      txSignature: null,
-      cluster: input.cluster,
-      migrationTarget: 'Meteora DAMM V2',
-      message: 'تم حفظ الإطلاق كمسودة. إنشاء Meteora DBC على Mainnet غير مفعّل قبل إكمال اختبار Devnet.',
-    };
-  }
-
   const { launchMeteoraDbcToken } = await import('./meteoraDbcLaunch');
   const launched = await launchMeteoraDbcToken({
     name: input.name,
