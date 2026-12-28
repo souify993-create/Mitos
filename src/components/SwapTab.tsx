@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowUpDown, Check, ChevronDown, RefreshCw, X } from 'lucide-react';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { getSolanaSignerProvider } from '../lib/walletconnect';
 import { MintToken, NetworkCluster } from '../types/mintos';
 
 type SwapTabProps = {
@@ -10,7 +12,6 @@ type SwapTabProps = {
 };
 
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
-const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const PRESETS = ['0.1', '0.5', '1'];
 const SLIPPAGES = [0.5, 1.5, 3.0];
 
@@ -20,21 +21,43 @@ type JupiterQuoteResponse = {
   routePlan?: Array<{ swapInfo?: { label?: string } }>;
 };
 
+type SignerProviderWithTx = {
+  signAndSendTransaction?: (
+    tx: unknown,
+    options?: Record<string, unknown>
+  ) => Promise<{ signature?: string } | string>;
+  request?: (args: { method: string; params?: unknown }) => Promise<unknown>;
+};
+
+function parsePriceSol(priceLabel?: string): number {
+  if (!priceLabel) return 0.0001;
+  const match = priceLabel.replace(/,/g, '').match(/[\d.]+/);
+  const parsed = match ? Number(match[0]) : NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0.0001;
+}
+
+function isLikelySolanaMint(value?: string): boolean {
+  if (!value) return false;
+  return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value.trim());
+}
+
 export const SwapTab: React.FC<SwapTabProps> = ({
   tokens,
   selectedToken,
   walletAddress,
   cluster,
 }) => {
-  const [amountSol, setAmountSol] = useState<string>('0.25');
+  const [amountInput, setAmountInput] = useState<string>('0.25');
   const [slippagePct, setSlippagePct] = useState<number>(1.5);
   const [selectedId, setSelectedId] = useState<string>(
     selectedToken?.id ?? tokens[0]?.id ?? ''
   );
   const [direction, setDirection] = useState<'buy' | 'sell'>('buy');
-  const [quoteText, setQuoteText] = useState<string>('73,529');
-  const [quoteSource, setQuoteSource] = useState<string>('Curve: 94%');
+  const [quoteText, setQuoteText] = useState<string>('0');
+  const [minReceivedText, setMinReceivedText] = useState<string>('0');
+  const [quoteSource, setQuoteSource] = useState<string>('Curve Est.');
   const [loadingQuote, setLoadingQuote] = useState<boolean>(false);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState<boolean>(false);
 
@@ -50,31 +73,69 @@ export const SwapTab: React.FC<SwapTabProps> = ({
   );
 
   const fetchQuote = async () => {
-    const numericSol = Number(amountSol);
-    if (!Number.isFinite(numericSol) || numericSol <= 0) {
+    const numericAmount = Number(amountInput);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
       setQuoteText('0');
+      setMinReceivedText('0');
       return;
     }
 
-    const fallbackCurveEst = Math.round(
-      (numericSol / Math.max(activeToken?.priceSol ?? 0.00034, 0.000001)) * 0.96
-    ).toLocaleString();
+    const tokenPriceSol = parsePriceSol(activeToken?.priceLabel);
+    const feeMultiplier = 0.99; // 1% protocol/curve fee estimate
+    const slippageFactor = Math.max(0, 1 - slippagePct / 100);
 
-    if (cluster !== 'mainnet-beta') {
-      setQuoteText(fallbackCurveEst);
-      setQuoteSource('Devnet Curve Est.');
-      setStatusNote('Devnet active: showing bonding-curve estimate.');
+    const estOut =
+      direction === 'buy'
+        ? (numericAmount / tokenPriceSol) * feeMultiplier
+        : numericAmount * tokenPriceSol * feeMultiplier;
+
+    const minOut = estOut * slippageFactor;
+
+    const formatNum = (val: number) => {
+      if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(2)}M`;
+      if (val >= 1_000) return val.toLocaleString(undefined, { maximumFractionDigits: 0 });
+      if (val >= 1) return val.toFixed(2);
+      return val.toFixed(5);
+    };
+
+    const curveFallbackText =
+      direction === 'buy'
+        ? `${formatNum(estOut)} ${activeToken?.symbol ?? '$TOKEN'}`
+        : `${formatNum(estOut)} SOL`;
+
+    const curveMinText =
+      direction === 'buy'
+        ? `${formatNum(minOut)} ${activeToken?.symbol ?? '$TOKEN'}`
+        : `${formatNum(minOut)} SOL`;
+
+    const canQueryJupiter =
+      cluster === 'mainnet-beta' &&
+      isLikelySolanaMint(activeToken?.mintAddress) &&
+      activeToken?.mintAddress !== walletAddress;
+
+    if (!canQueryJupiter) {
+      setQuoteText(curveFallbackText);
+      setMinReceivedText(curveMinText);
+      setQuoteSource(
+        cluster === 'devnet'
+          ? `Devnet Curve · ${activeToken?.bondingCurvePct ?? 0}%`
+          : `Curve · ${activeToken?.bondingCurvePct ?? 0}%`
+      );
       return;
     }
 
     setLoadingQuote(true);
-    setStatusNote(null);
 
     try {
-      const lamports = Math.round(numericSol * 1_000_000_000);
+      const inputMint = direction === 'buy' ? SOL_MINT : activeToken!.mintAddress;
+      const outputMint = direction === 'buy' ? activeToken!.mintAddress : SOL_MINT;
+      const rawAmount =
+        direction === 'buy'
+          ? Math.round(numericAmount * 1_000_000_000)
+          : Math.round(numericAmount * 1_000_000);
       const slippageBps = Math.round(slippagePct * 100);
-      const url = `https://quote-api.jup.ag/v6/quote?inputMint=${SOL_MINT}&outputMint=${USDC_MINT}&amount=${lamports}&slippageBps=${slippageBps}`;
 
+      const url = `https://quote-api.jup.ag/v6/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${rawAmount}&slippageBps=${slippageBps}`;
       const res = await fetch(url);
       if (!res.ok) throw new Error('Quote unavailable');
 
@@ -82,18 +143,28 @@ export const SwapTab: React.FC<SwapTabProps> = ({
       const rawOut = Number(data?.outAmount ?? 0);
 
       if (rawOut > 0) {
-        const usdcOut = rawOut / 1_000_000;
+        const uiOut = direction === 'buy' ? rawOut / 1_000_000 : rawOut / 1_000_000_000;
         const routeLabel = data?.routePlan?.[0]?.swapInfo?.label ?? 'Jupiter v6';
-        setQuoteText(`${usdcOut.toFixed(2)} USDC`);
+        setQuoteText(
+          direction === 'buy'
+            ? `${formatNum(uiOut)} ${activeToken?.symbol ?? '$TOKEN'}`
+            : `${formatNum(uiOut)} SOL`
+        );
+        setMinReceivedText(
+          direction === 'buy'
+            ? `${formatNum(uiOut * slippageFactor)} ${activeToken?.symbol ?? '$TOKEN'}`
+            : `${formatNum(uiOut * slippageFactor)} SOL`
+        );
         setQuoteSource(`Route: ${routeLabel}`);
       } else {
-        setQuoteText(fallbackCurveEst);
-        setQuoteSource(`Curve: ${activeToken?.bondingCurvePct ?? 94}%`);
+        setQuoteText(curveFallbackText);
+        setMinReceivedText(curveMinText);
+        setQuoteSource(`Curve · ${activeToken?.bondingCurvePct ?? 0}%`);
       }
     } catch {
-      setQuoteText(fallbackCurveEst);
-      setQuoteSource(`Curve: ${activeToken?.bondingCurvePct ?? 94}%`);
-      setStatusNote('Using bonding-curve fallback (Jupiter unreachable/throttled).');
+      setQuoteText(curveFallbackText);
+      setMinReceivedText(curveMinText);
+      setQuoteSource(`Curve · ${activeToken?.bondingCurvePct ?? 0}%`);
     } finally {
       setLoadingQuote(false);
     }
@@ -102,18 +173,75 @@ export const SwapTab: React.FC<SwapTabProps> = ({
   useEffect(() => {
     const timer = window.setTimeout(() => {
       fetchQuote();
-    }, 350);
+    }, 300);
     return () => window.clearTimeout(timer);
-  }, [amountSol, slippagePct, selectedId, cluster, direction]);
+  }, [amountInput, slippagePct, selectedId, cluster, direction, activeToken?.priceLabel, activeToken?.mintAddress]);
 
-  const handleAction = () => {
+  const recordTradeAttempt = async (signature: string | null) => {
+    if (!isSupabaseConfigured || !supabase || !activeToken || !walletAddress) return;
+    try {
+      await supabase.from('trades').insert({
+        token_id: isLikelySolanaMint(activeToken.id) ? activeToken.id : null,
+        symbol: activeToken.symbol,
+        wallet_address: walletAddress,
+        cluster,
+        side: direction,
+        amount_in: Number(amountInput) || 0,
+        slippage_pct: slippagePct,
+        tx_signature: signature,
+        status: signature ? 'submitted' : 'staged',
+      });
+    } catch {
+      // تجاهل الخطأ إذا لم يتم إنشاء جدول trades بعد
+    }
+  };
+
+  const handleAction = async () => {
+    setStatusNote(null);
+
     if (!walletAddress) {
-      setStatusNote('Connect Phantom or Trust Wallet in the top bar first.');
+      setStatusNote('اربط Phantom أو Trust Wallet من الشريط العلوي أولاً.');
       return;
     }
-    setStatusNote(
-      `Ready to ${direction} ${amountSol} SOL → ${quoteText} (${activeToken?.symbol ?? '$SOLARIS'})`
-    );
+
+    const numericAmount = Number(amountInput);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      setStatusNote('أدخل كمية صحيحة أكبر من 0.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const signer = getSolanaSignerProvider() as SignerProviderWithTx | null;
+      const hasOnChainProgram = isLikelySolanaMint(activeToken?.mintAddress);
+
+      if (!signer || (!signer.signAndSendTransaction && !signer.request)) {
+        await recordTradeAttempt(null);
+        setStatusNote(
+          `تم تجهيز أمر ${direction === 'buy' ? 'الشراء' : 'البيع'} لـ ${activeToken?.symbol ?? '$TOKEN'} على ${cluster} (بانتظار مزود توقيع يدعم إرسال المعاملات).`
+        );
+        return;
+      }
+
+      if (!hasOnChainProgram) {
+        await recordTradeAttempt(null);
+        setStatusNote(
+          `التوكن ${activeToken?.symbol ?? '$TOKEN'} حالياً مسجّل في قاعدة البيانات فقط (لا يملك Mint Address منشور على ${cluster} بعد).`
+        );
+        return;
+      }
+
+      // ملاحظة: ربط برنامج المنحنى (Anchor/Program ID) سيُضاف هنا لبناء المعاملة الفعلية
+      await recordTradeAttempt(null);
+      setStatusNote(
+        `المحفظة جاهزة للتوقيع على ${cluster}. الخطوة التالية هي ربط عنوان برنامج منحنى الربط (Program ID) لبناء معاملة ${direction.toUpperCase()}.`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذر تنفيذ المعاملة.';
+      setStatusNote(msg);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -133,7 +261,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
               Instant Bonding Swap
             </h2>
             <p className="text-[10px] text-slate-400">
-              {direction === 'buy' ? 'SOL → Token' : 'Token → SOL'}
+              {direction === 'buy' ? 'SOL → Token' : 'Token → SOL'} · {cluster}
             </p>
           </div>
         </div>
@@ -172,8 +300,8 @@ export const SwapTab: React.FC<SwapTabProps> = ({
             type="number"
             min="0"
             step="0.05"
-            value={amountSol}
-            onChange={(e) => setAmountSol(e.target.value)}
+            value={amountInput}
+            onChange={(e) => setAmountInput(e.target.value)}
             className="w-28 bg-transparent text-2xl font-bold text-white/95 tabular-nums focus:outline-none"
           />
 
@@ -182,7 +310,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
               <button
                 key={preset}
                 type="button"
-                onClick={() => setAmountSol(preset)}
+                onClick={() => setAmountInput(preset)}
                 className="rounded-lg border border-sky-300/20 bg-[#0C1A30] px-2.5 py-1 text-[11px] font-semibold text-sky-200/90 hover:border-sky-300/45"
               >
                 {preset}
@@ -222,6 +350,11 @@ export const SwapTab: React.FC<SwapTabProps> = ({
             {loadingQuote ? '...' : quoteText}
           </div>
         </div>
+
+        <div className="flex items-center justify-between text-[10px] text-slate-400 pt-0.5">
+          <span>Min. Received ({slippagePct}% slippage)</span>
+          <span className="text-slate-200 tabular-nums">{minReceivedText}</span>
+        </div>
       </div>
 
       {statusNote && (
@@ -232,12 +365,15 @@ export const SwapTab: React.FC<SwapTabProps> = ({
 
       <button
         type="button"
+        disabled={isSubmitting}
         onClick={handleAction}
-        className="w-full rounded-xl bg-gradient-to-b from-slate-100/95 via-sky-100/85 to-sky-200/80 py-2.5 text-[12px] font-bold tracking-wider text-slate-900 shadow-[0_2px_12px_rgba(125,211,252,0.16)] transition hover:brightness-105"
+        className="w-full rounded-xl bg-gradient-to-b from-slate-100/95 via-sky-100/85 to-sky-200/80 py-2.5 text-[12px] font-bold tracking-wider text-slate-900 shadow-[0_2px_12px_rgba(125,211,252,0.16)] transition hover:brightness-105 disabled:opacity-60"
       >
-        {walletAddress
-          ? `${direction === 'buy' ? 'BUY' : 'SELL'} ${activeToken?.symbol ?? '$SOLARIS'}`
-          : 'QUOTE SWAP (CONNECT WALLET)'}
+        {isSubmitting
+          ? 'CHECKING WALLET...'
+          : walletAddress
+            ? `${direction === 'buy' ? 'BUY' : 'SELL'} ${activeToken?.symbol ?? '$SOLARIS'}`
+            : 'QUOTE SWAP (CONNECT WALLET)'}
       </button>
 
       {pickerOpen && (
@@ -279,9 +415,17 @@ export const SwapTab: React.FC<SwapTabProps> = ({
                     }`}
                   >
                     <div className="flex items-center gap-2.5">
-                      <div className="flex h-8 w-8 items-center justify-center rounded-full border border-sky-300/25 bg-[#0E1E36] text-[10px] font-bold text-sky-200/90">
-                        {initials}
-                      </div>
+                      {t.imageUrl ? (
+                        <img
+                          src={t.imageUrl}
+                          alt={t.name}
+                          className="h-8 w-8 rounded-full border border-sky-300/25 object-cover bg-[#0E1E36]"
+                        />
+                      ) : (
+                        <div className="flex h-8 w-8 items-center justify-center rounded-full border border-sky-300/25 bg-[#0E1E36] text-[10px] font-bold text-sky-200/90">
+                          {initials}
+                        </div>
+                      )}
                       <div>
                         <div className="text-[13px] font-bold text-white/95">{t.symbol}</div>
                         <div className="text-[10px] text-slate-400">
