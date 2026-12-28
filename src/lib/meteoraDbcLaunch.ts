@@ -65,10 +65,13 @@ async function signAndSend(
     skipPreflight: false,
     preflightCommitment: 'confirmed',
   });
-  await connection.confirmTransaction(
+  const confirmation = await connection.confirmTransaction(
     { signature, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight },
     'confirmed',
   );
+  if (confirmation.value.err) {
+    throw new Error(`Solana transaction failed: ${JSON.stringify(confirmation.value.err)}`);
+  }
   return signature;
 }
 
