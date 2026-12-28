@@ -179,7 +179,7 @@ export async function launchMeteoraDbcToken(
   );
 
   const poolBuild = await client.creator.createPool({
-    baseMint: mintKeypair,
+    baseMint: mintKeypair.publicKey,
     config: configKeypair.publicKey,
     name: input.name.trim(),
     symbol: input.symbol.trim().toUpperCase().replace(/^\$+/, ''),
