@@ -63,6 +63,6 @@ export async function createOrStageMeteoraDbcToken(
     txSignature: launched.poolSignature,
     cluster: input.cluster,
     migrationTarget: 'Meteora DAMM V2',
-    message: `تم تأكيد إنشاء Meteora DBC على Devnet. Mint: ${launched.mintAddress} | Config: ${launched.configAddress}`,
+    message: `تم تأكيد إنشاء Meteora DBC على ${input.cluster}. Mint: ${launched.mintAddress} | Config: ${launched.configAddress}`,
   };
 }
