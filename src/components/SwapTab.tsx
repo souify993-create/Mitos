@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowUpDown, Check, ChevronDown, RefreshCw, X } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { getSolanaSignerProvider } from '../lib/walletconnect';
-import { executeDevnetDbcSwap, getDevnetDbcQuote } from '../lib/meteoraDbcSwap';
+import { executeMeteoraDbcSwap, getMeteoraDbcQuote } from '../lib/meteoraDbcSwap';
 import { MintToken, NetworkCluster } from '../types/mintos';
 
 type SwapTabProps = {
@@ -289,6 +289,11 @@ export const SwapTab: React.FC<SwapTabProps> = ({
     }
   }, [selectedToken]);
 
+  const isMeteoraDbcToken =
+    Boolean(activeToken?.mintAddress) &&
+    activeToken?.migrationTarget === 'Meteora DAMM V2' &&
+    (activeToken.cluster ?? cluster) === cluster;
+
   const activeToken = useMemo(
     () =>
       selectableTokens.find((t) => t.id === selectedId) ??
@@ -333,12 +338,13 @@ export const SwapTab: React.FC<SwapTabProps> = ({
         ? `${formatNum(minOut)} ${activeToken?.symbol ?? 'USDC'}`
         : `${formatNum(minOut)} SOL`;
 
-    if (cluster === 'devnet' && isLikelySolanaMint(activeToken?.mintAddress)) {
+    if (isMeteoraDbcToken && isLikelySolanaMint(activeToken?.mintAddress)) {
       setLoadingQuote(true);
       setStatusNote(null);
       try {
-        const quote = await getDevnetDbcQuote({
+        const quote = await getMeteoraDbcQuote({
           mintAddress: activeToken!.mintAddress!,
+          cluster,
           direction,
           amount: amountInput,
           slippageBps: Math.round(slippagePct * 100),
@@ -355,11 +361,11 @@ export const SwapTab: React.FC<SwapTabProps> = ({
             ? `${formatQuote(quote.minimumAmountOut)} ${activeToken?.symbol ?? 'TOKEN'}`
             : `${formatQuote(quote.minimumAmountOut)} SOL`
         );
-        setQuoteSource('Meteora DBC · Devnet');
+        setQuoteSource(`Meteora DBC · ${cluster}`);
       } catch (err) {
         setQuoteText('—');
         setMinReceivedText('—');
-        setQuoteSource('Meteora DBC · Devnet');
+        setQuoteSource(`Meteora DBC · ${cluster}`);
         setStatusNote(err instanceof Error ? err.message : 'تعذر جلب سعر Meteora من Devnet.');
       } finally {
         setLoadingQuote(false);
@@ -368,7 +374,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
     }
 
     const canQueryJupiter =
-      cluster === 'mainnet-beta' &&
+      cluster === 'mainnet-beta' && !isMeteoraDbcToken &&
       isLikelySolanaMint(activeToken?.mintAddress) &&
       activeToken?.mintAddress !== walletAddress;
 
@@ -507,9 +513,10 @@ export const SwapTab: React.FC<SwapTabProps> = ({
         return;
       }
 
-      if (cluster === 'devnet') {
-        const signature = await executeDevnetDbcSwap({
+      if (isMeteoraDbcToken) {
+        const signature = await executeMeteoraDbcSwap({
           mintAddress: activeToken!.mintAddress!,
+          cluster,
           walletAddress,
           direction,
           amount: amountInput,
@@ -517,7 +524,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
         });
         await recordTradeAttempt(signature);
         setStatusNote(
-          `نجحت معاملة ${direction === 'buy' ? 'الشراء' : 'البيع'} على Meteora Devnet (${signature.slice(0, 8)}...).`
+          `نجحت معاملة ${direction === 'buy' ? 'الشراء' : 'البيع'} على Meteora ${cluster} (${signature.slice(0, 8)}...).`
         );
         return;
       }
