@@ -2,5 +2,8 @@ name = "mitos-token-ingestor"
 main = "src/index.ts"
 compatibility_date = "2025-05-01"
 
+[vars]
+SUPABASE_URL = "https://dyevvuhpsdgbipxfvurk.supabase.co"
+
 [triggers]
 crons = ["*/15 * * * *"]
