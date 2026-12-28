@@ -310,6 +310,14 @@ export const SwapTab: React.FC<SwapTabProps> = ({
       return;
     }
 
+    if (activeToken?.cluster && activeToken.cluster !== cluster) {
+      setQuoteText('—');
+      setMinReceivedText('—');
+      setQuoteSource(`Token on ${activeToken.cluster}`);
+      setStatusNote(`هذا التوكن موجود على ${activeToken.cluster}. بدّل الشبكة قبل التداول.`);
+      return;
+    }
+
     const tokenPriceSol = parsePriceSol(activeToken?.priceLabel);
     const feeMultiplier = 0.99;
     const slippageFactor = Math.max(0, 1 - slippagePct / 100);
@@ -366,7 +374,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
         setQuoteText('—');
         setMinReceivedText('—');
         setQuoteSource(`Meteora DBC · ${cluster}`);
-        setStatusNote(err instanceof Error ? err.message : 'تعذر جلب سعر Meteora من Devnet.');
+        setStatusNote(err instanceof Error ? err.message : `تعذر جلب سعر Meteora من ${cluster}.`);
       } finally {
         setLoadingQuote(false);
       }
@@ -483,6 +491,11 @@ export const SwapTab: React.FC<SwapTabProps> = ({
 
     if (!walletAddress) {
       setStatusNote('اربط Phantom أو Trust Wallet من الشريط العلوي أولاً.');
+      return;
+    }
+
+    if (activeToken?.cluster && activeToken.cluster !== cluster) {
+      setStatusNote(`هذا التوكن موجود على ${activeToken.cluster}. بدّل الشبكة قبل التداول.`);
       return;
     }
 
