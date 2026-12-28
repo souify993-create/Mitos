@@ -28,7 +28,7 @@ export function DeployTab({ walletAddress, cluster, onDeploySuccess }: DeployTab
   const [name, setName] = useState('');
   const [symbol, setSymbol] = useState('');
   const [description, setDescription] = useState('');
-  const [migrationTarget, setMigrationTarget] = useState('Raydium Pool Migration');
+  const [migrationTarget, setMigrationTarget] = useState('Meteora DAMM V2');
   const [mintAddressInput, setMintAddressInput] = useState('');
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
@@ -99,6 +99,44 @@ export function DeployTab({ walletAddress, cluster, onDeploySuccess }: DeployTab
     return data?.publicUrl ?? null;
   };
 
+  const uploadTokenMetadata = async (
+    cleanName: string,
+    cleanSymbol: string,
+    cleanDescription: string,
+    imageUrl: string | null,
+  ): Promise<string> => {
+    if (!isSupabaseConfigured || !supabase) {
+      throw new Error('Supabase غير متصل؛ يلزم رابط metadata عام لإنشاء DBC.');
+    }
+
+    const ownerPart = walletAddress ? walletAddress.slice(0, 8) : 'anon';
+    const metadataPath = `${ownerPart}/${Date.now()}-${cleanSymbol || 'token'}.json`;
+    const metadata = {
+      name: cleanName,
+      symbol: cleanSymbol,
+      description: cleanDescription,
+      image: imageUrl || '',
+      external_url: 'https://mitos.idhemzirah.workers.dev',
+      properties: {
+        category: 'image',
+        files: imageUrl ? [{ uri: imageUrl, type: 'image' }] : [],
+      },
+    };
+    const metadataFile = new Blob([JSON.stringify(metadata)], { type: 'application/json' });
+    const { error: metadataError } = await supabase.storage
+      .from(BUCKET_NAME)
+      .upload(metadataPath, metadataFile, {
+        cacheControl: '3600',
+        upsert: false,
+        contentType: 'application/json',
+      });
+
+    if (metadataError) {
+      throw new Error(`فشل رفع بيانات التوكن (metadata): ${metadataError.message}`);
+    }
+    return supabase.storage.from(BUCKET_NAME).getPublicUrl(metadataPath).data.publicUrl;
+  };
+
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     setErrorMessage(null);
@@ -125,12 +163,19 @@ export function DeployTab({ walletAddress, cluster, onDeploySuccess }: DeployTab
     try {
       let uploadedImageUrl: string | null = null;
       if (imageFile) uploadedImageUrl = await uploadTokenImage(imageFile, cleanSymbol);
+      const metadataUri = await uploadTokenMetadata(
+        trimmedName,
+        cleanSymbol,
+        description.trim(),
+        uploadedImageUrl,
+      );
 
       const result = await createOrStageMeteoraDbcToken({
         name: trimmedName,
         symbol: cleanSymbol,
         description,
         imageUrl: uploadedImageUrl,
+        metadataUri,
         creatorAddress: walletAddress,
         cluster,
         migrationTarget,
@@ -138,7 +183,7 @@ export function DeployTab({ walletAddress, cluster, onDeploySuccess }: DeployTab
       });
 
       let actualMintAddress: string | null = null;
-      let txSignature: string | null = null;
+      let txSignature: string | null = result.txSignature;
       let finalStatus = 'NEW';
       let finalMessage = result.message;
 
@@ -376,10 +421,9 @@ export function DeployTab({ walletAddress, cluster, onDeploySuccess }: DeployTab
           onChange={(e) => setMigrationTarget(e.target.value)}
           className="w-full rounded-xl border border-slate-700/80 bg-[#050A14] px-3 py-2 text-[12px] text-white focus:border-cyan-400 focus:outline-none"
         >
-          <option value="Raydium Pool Migration">Raydium Pool Migration</option>
-          <option value="Orca Whirlpool Migration">Orca Whirlpool Migration</option>
-          <option value="Meteora DLMM Migration">Meteora DLMM Migration</option>
+          <option value="Meteora DAMM V2">Meteora DAMM V2</option>
         </select>
+        <p className="text-[10px] text-slate-500">New DBC launches graduate to Meteora DAMM V2.</p>
       </label>
 
       <label className="block space-y-1 text-[11px]">
