@@ -5,6 +5,7 @@ export type MeteoraDeployInput = {
   symbol: string;
   description?: string;
   imageUrl?: string | null;
+  metadataUri?: string;
   creatorAddress: string;
   cluster: NetworkCluster;
   migrationTarget: string;
@@ -23,7 +24,6 @@ export type MeteoraDeployResult = {
 };
 
 const BASE58_MINT_REGEX = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-const METEORA_DBC_ENDPOINT = '/api/meteora/dbc/create';
 
 export function isValidSolanaMint(value?: string | null): boolean {
   return Boolean(value && BASE58_MINT_REGEX.test(value.trim()));
@@ -46,49 +46,36 @@ export async function createOrStageMeteoraDbcToken(
     };
   }
 
-  const response = await fetch(METEORA_DBC_ENDPOINT, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name: input.name.trim(),
-      symbol: input.symbol.trim(),
-      description: input.description?.trim() || '',
-      imageUrl: input.imageUrl || null,
-      creatorAddress: input.creatorAddress,
+  if (input.cluster !== 'devnet') {
+    return {
+      mode: 'staged',
+      mintAddress: null,
+      poolAddress: null,
+      unsignedTxBase64: null,
+      txSignature: null,
       cluster: input.cluster,
-      migrationTarget: input.migrationTarget,
-    }),
-  });
-
-  const data = (await response.json().catch(() => ({}))) as {
-    mintAddress?: string | null;
-    poolAddress?: string | null;
-    unsignedTxBase64?: string | null;
-    staged?: boolean;
-    cluster?: NetworkCluster;
-    migrationTarget?: string;
-    message?: string;
-    error?: string;
-  };
-
-  if (!response.ok && response.status !== 202) {
-    throw new Error(data.error || `Meteora DBC request failed (${response.status})`);
+      migrationTarget: 'Meteora DAMM V2',
+      message: 'تم حفظ الإطلاق كمسودة. إنشاء Meteora DBC على Mainnet غير مفعّل قبل إكمال اختبار Devnet.',
+    };
   }
 
-  const mintAddress = isValidSolanaMint(data.mintAddress) ? data.mintAddress!.trim() : null;
-  const hasUnsignedTransaction = Boolean(data.unsignedTxBase64);
-  const mode = mintAddress && hasUnsignedTransaction && !data.staged ? 'onchain' : 'staged';
+  const { launchMeteoraDbcToken } = await import('./meteoraDbcLaunch');
+  const launched = await launchMeteoraDbcToken({
+    name: input.name,
+    symbol: input.symbol,
+    metadataUri: input.metadataUri || '',
+    creatorAddress: input.creatorAddress,
+    cluster: input.cluster,
+  });
 
   return {
-    mode,
-    mintAddress,
-    poolAddress: data.poolAddress ?? null,
-    unsignedTxBase64: data.unsignedTxBase64 ?? null,
-    txSignature: null,
-    cluster: data.cluster ?? input.cluster,
-    migrationTarget: data.migrationTarget ?? input.migrationTarget,
-    message: data.message || (mode === 'onchain'
-      ? 'تم تجهيز معاملة Meteora DBC للتوقيع.'
-      : 'تم تجهيز الإطلاق كمسودة؛ لم يتم إنشاء Mint على البلوكشين.'),
+    mode: 'onchain',
+    mintAddress: launched.mintAddress,
+    poolAddress: launched.poolAddress,
+    unsignedTxBase64: null,
+    txSignature: launched.poolSignature,
+    cluster: input.cluster,
+    migrationTarget: 'Meteora DAMM V2',
+    message: `تم تأكيد إنشاء Meteora DBC على Devnet. Mint: ${launched.mintAddress} | Config: ${launched.configAddress}`,
   };
 }
