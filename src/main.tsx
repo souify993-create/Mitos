@@ -5,7 +5,7 @@ import './index.css';
 
 // Meteora/Solana SDKs expect the Node Buffer global in browser environments.
 // Install it before loading the app bundle so SDK modules see it during evaluation.
-globalThis.Buffer = Buffer;
+(globalThis as typeof globalThis & { Buffer: typeof Buffer }).Buffer = Buffer;
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
