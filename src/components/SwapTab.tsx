@@ -289,11 +289,6 @@ export const SwapTab: React.FC<SwapTabProps> = ({
     }
   }, [selectedToken]);
 
-  const isMeteoraDbcToken =
-    Boolean(activeToken?.mintAddress) &&
-    activeToken?.migrationTarget === 'Meteora DAMM V2' &&
-    (activeToken.cluster ?? cluster) === cluster;
-
   const activeToken = useMemo(
     () =>
       selectableTokens.find((t) => t.id === selectedId) ??
@@ -301,6 +296,11 @@ export const SwapTab: React.FC<SwapTabProps> = ({
       null,
     [selectableTokens, selectedId]
   );
+
+  const isMeteoraDbcToken =
+    Boolean(activeToken?.mintAddress) &&
+    activeToken?.migrationTarget === 'Meteora DAMM V2' &&
+    (activeToken.cluster ?? cluster) === cluster;
 
   const fetchQuote = async () => {
     const numericAmount = Number(amountInput);
