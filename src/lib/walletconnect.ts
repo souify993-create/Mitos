@@ -12,6 +12,29 @@ const solanaAdapter = new SolanaAdapter();
 
 let appKitInstance: ReturnType<typeof createAppKit> | null = null;
 
+type SolanaProviderLike = Record<string, unknown> & {
+  isTrust?: boolean;
+  isTrustWallet?: boolean;
+  publicKey?: { toString(): string } | string | null;
+};
+
+function getInjectedSolanaProvider(): SolanaProviderLike | null {
+  if (typeof window === 'undefined') return null;
+
+  const win = window as unknown as {
+    trustwallet?: { solana?: SolanaProviderLike };
+    solana?: SolanaProviderLike;
+    phantom?: { solana?: SolanaProviderLike };
+  };
+
+  // Trust Wallet's in-app browser exposes its native Solana signer here.
+  // Prefer it over AppKit's WalletConnect provider to avoid stale CAIP chain IDs.
+  const trustProvider = win.trustwallet?.solana ??
+    (win.solana?.isTrust || win.solana?.isTrustWallet ? win.solana : null);
+
+  return trustProvider ?? win.phantom?.solana ?? null;
+}
+
 export function getNetworkForCluster(cluster: NetworkCluster) {
   return cluster === 'devnet' ? solanaDevnet : solana;
 }
@@ -52,11 +75,14 @@ export async function switchWalletCluster(cluster: NetworkCluster): Promise<void
   try {
     await modal.switchNetwork(getNetworkForCluster(cluster));
   } catch {
-    // بعض المحافظ لا تدعم التبديل البرمجي للشبكة وتبقى على الشبكة المختارة داخل المحفظة
+    // Some injected wallets manage their selected network inside the wallet app.
   }
 }
 
 export function getSolanaSignerProvider() {
+  const injected = getInjectedSolanaProvider();
+  if (injected) return injected;
+
   const modal = getWalletAppKit() as
     | {
         getProvider?: (namespace: 'solana') => Record<string, unknown> | undefined;
@@ -69,7 +95,6 @@ export function getSolanaSignerProvider() {
   }
 
   const adapterProvider = solanaAdapter as unknown as {
-    connection?: unknown;
     provider?: unknown;
     walletProvider?: unknown;
   };
@@ -78,19 +103,7 @@ export function getSolanaSignerProvider() {
     (adapterProvider.walletProvider as Record<string, unknown> | undefined) ??
     (adapterProvider.provider as Record<string, unknown> | undefined);
 
-  if (fromAdapter && typeof fromAdapter === 'object') {
-    return fromAdapter;
-  }
-
-  if (typeof window !== 'undefined') {
-    const win = window as unknown as {
-      phantom?: { solana?: Record<string, unknown> };
-      solana?: Record<string, unknown>;
-    };
-    return win.phantom?.solana ?? win.solana ?? null;
-  }
-
-  return null;
+  return fromAdapter && typeof fromAdapter === 'object' ? fromAdapter : null;
 }
 
 export function isWalletConnectReady(): boolean {
