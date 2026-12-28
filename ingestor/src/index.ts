@@ -107,7 +107,7 @@ async function upsertTokensToSupabase(env: Env, rows: Array<Record<string, unkno
     throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY Worker binding.');
   }
 
-  const baseUrl = `${env.SUPABASE_URL.replace(/\\/+$/, '')}`;
+  const baseUrl = `${env.SUPABASE_URL.replace(/\/+$/, '')}`;
   const headers = {
     apikey: env.SUPABASE_SERVICE_ROLE_KEY,
     Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
