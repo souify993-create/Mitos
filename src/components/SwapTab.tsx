@@ -22,8 +22,8 @@ const JUPITER_FEE_BPS = Math.max(
   0,
   Number(import.meta.env.VITE_JUPITER_FEE_BPS || 50)
 );
-const JUPITER_PROXY_BASE = (
-  import.meta.env.VITE_JUPITER_PROXY_URL || '/api/jup'
+const JUPITER_API_BASE = (
+  import.meta.env.VITE_JUPITER_API_BASE || 'https://lite-api.jup.ag/swap/v1'
 ).replace(/\/+$/, '');
 
 const PRESETS = ['0.1', '0.5', '1'];
@@ -94,7 +94,7 @@ function base64ToBytes(base64: string): Uint8Array {
   return bytes;
 }
 
-async function fetchJupiterQuoteWithFallback(params: {
+async function fetchJupiterQuote(params: {
   inputMint: string;
   outputMint: string;
   rawAmount: number;
@@ -102,58 +102,35 @@ async function fetchJupiterQuoteWithFallback(params: {
 }): Promise<JupiterQuoteResponse> {
   const feeParam =
     JUPITER_FEE_BPS > 0 ? `&platformFeeBps=${JUPITER_FEE_BPS}` : '';
-  const query = `inputMint=${params.inputMint}&outputMint=${params.outputMint}&amount=${params.rawAmount}&slippageBps=${params.slippageBps}${feeParam}`;
+  const url = `${JUPITER_API_BASE}/quote?inputMint=${params.inputMint}&outputMint=${params.outputMint}&amount=${params.rawAmount}&slippageBps=${params.slippageBps}${feeParam}`;
 
-  const proxyUrl = `${JUPITER_PROXY_BASE}/quote?${query}`;
-  const directUrl = `https://quote-api.jup.ag/v6/quote?${query}`;
-
-  try {
-    const res = await fetch(proxyUrl);
-    if (res.ok) return (await res.json()) as JupiterQuoteResponse;
-  } catch {
-    // fallback to direct endpoint
+  const res = await fetch(url);
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Quote unavailable (${res.status}) ${text.slice(0, 80)}`);
   }
-
-  const directRes = await fetch(directUrl);
-  if (!directRes.ok) throw new Error('Quote unavailable');
-  return (await directRes.json()) as JupiterQuoteResponse;
+  return (await res.json()) as JupiterQuoteResponse;
 }
 
-async function postJupiterSwapWithFallback(payload: {
+async function postJupiterSwap(payload: {
   quoteResponse: JupiterQuoteResponse;
   userPublicKey: string;
 }): Promise<{ swapTransaction?: string }> {
-  const body = JSON.stringify({
-    quoteResponse: payload.quoteResponse,
-    userPublicKey: payload.userPublicKey,
-    wrapAndUnwrapSol: true,
-    feeAccount: JUPITER_REFERRAL_ACCOUNT,
-  });
-
-  try {
-    const proxyRes = await fetch(`${JUPITER_PROXY_BASE}/swap`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-    });
-    if (proxyRes.ok) {
-      return (await proxyRes.json()) as { swapTransaction?: string };
-    }
-  } catch {
-    // fallback to direct endpoint
-  }
-
-  const directRes = await fetch('https://quote-api.jup.ag/v6/swap', {
+  const res = await fetch(`${JUPITER_API_BASE}/swap`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body,
+    body: JSON.stringify({
+      quoteResponse: payload.quoteResponse,
+      userPublicKey: payload.userPublicKey,
+      wrapAndUnwrapSol: true,
+      feeAccount: JUPITER_REFERRAL_ACCOUNT,
+    }),
   });
-  if (!directRes.ok) {
-    throw new Error(
-      'تعذر بناء معاملة Jupiter Swap (تأكد من وجود Proxy أو Referral Token Account).'
-    );
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Swap build failed (${res.status}) ${text.slice(0, 80)}`);
   }
-  return (await directRes.json()) as { swapTransaction?: string };
+  return (await res.json()) as { swapTransaction?: string };
 }
 
 export const SwapTab: React.FC<SwapTabProps> = ({
@@ -251,6 +228,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
     }
 
     setLoadingQuote(true);
+    setStatusNote(null);
 
     try {
       const targetMint = activeToken!.mintAddress!;
@@ -261,7 +239,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
       const rawAmount = Math.round(numericAmount * 10 ** inputDecimals);
       const slippageBps = Math.round(slippagePct * 100);
 
-      const data = await fetchJupiterQuoteWithFallback({
+      const data = await fetchJupiterQuote({
         inputMint,
         outputMint,
         rawAmount,
@@ -271,7 +249,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
 
       if (rawOut > 0) {
         const uiOut = rawOut / 10 ** outputDecimals;
-        const routeLabel = data?.routePlan?.[0]?.swapInfo?.label ?? 'Jupiter v6';
+        const routeLabel = data?.routePlan?.[0]?.swapInfo?.label ?? 'Jupiter v1';
         setQuoteText(
           direction === 'buy'
             ? `${formatNum(uiOut)} ${activeToken?.symbol ?? 'USDC'}`
@@ -288,10 +266,13 @@ export const SwapTab: React.FC<SwapTabProps> = ({
         setMinReceivedText(curveMinText);
         setQuoteSource(`Curve · ${activeToken?.bondingCurvePct ?? 0}%`);
       }
-    } catch {
+    } catch (err) {
       setQuoteText(curveFallbackText);
       setMinReceivedText(curveMinText);
       setQuoteSource(`Curve · ${activeToken?.bondingCurvePct ?? 0}%`);
+      setStatusNote(
+        err instanceof Error ? err.message : 'Failed to fetch quote'
+      );
     } finally {
       setLoadingQuote(false);
     }
@@ -385,14 +366,14 @@ export const SwapTab: React.FC<SwapTabProps> = ({
       const rawAmount = Math.round(numericAmount * 10 ** inputDecimals);
       const slippageBps = Math.round(slippagePct * 100);
 
-      const quoteResponse = await fetchJupiterQuoteWithFallback({
+      const quoteResponse = await fetchJupiterQuote({
         inputMint,
         outputMint,
         rawAmount,
         slippageBps,
       });
 
-      const swapData = await postJupiterSwapWithFallback({
+      const swapData = await postJupiterSwap({
         quoteResponse,
         userPublicKey: walletAddress,
       });
