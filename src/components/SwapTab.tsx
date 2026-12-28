@@ -22,6 +22,9 @@ const JUPITER_FEE_BPS = Math.max(
   0,
   Number(import.meta.env.VITE_JUPITER_FEE_BPS || 50)
 );
+const JUPITER_PROXY_BASE = (
+  import.meta.env.VITE_JUPITER_PROXY_URL || '/api/jup'
+).replace(/\/+$/, '');
 
 const PRESETS = ['0.1', '0.5', '1'];
 const SLIPPAGES = [0.5, 1.5, 3.0];
@@ -91,6 +94,68 @@ function base64ToBytes(base64: string): Uint8Array {
   return bytes;
 }
 
+async function fetchJupiterQuoteWithFallback(params: {
+  inputMint: string;
+  outputMint: string;
+  rawAmount: number;
+  slippageBps: number;
+}): Promise<JupiterQuoteResponse> {
+  const feeParam =
+    JUPITER_FEE_BPS > 0 ? `&platformFeeBps=${JUPITER_FEE_BPS}` : '';
+  const query = `inputMint=${params.inputMint}&outputMint=${params.outputMint}&amount=${params.rawAmount}&slippageBps=${params.slippageBps}${feeParam}`;
+
+  const proxyUrl = `${JUPITER_PROXY_BASE}/quote?${query}`;
+  const directUrl = `https://quote-api.jup.ag/v6/quote?${query}`;
+
+  try {
+    const res = await fetch(proxyUrl);
+    if (res.ok) return (await res.json()) as JupiterQuoteResponse;
+  } catch {
+    // fallback to direct endpoint
+  }
+
+  const directRes = await fetch(directUrl);
+  if (!directRes.ok) throw new Error('Quote unavailable');
+  return (await directRes.json()) as JupiterQuoteResponse;
+}
+
+async function postJupiterSwapWithFallback(payload: {
+  quoteResponse: JupiterQuoteResponse;
+  userPublicKey: string;
+}): Promise<{ swapTransaction?: string }> {
+  const body = JSON.stringify({
+    quoteResponse: payload.quoteResponse,
+    userPublicKey: payload.userPublicKey,
+    wrapAndUnwrapSol: true,
+    feeAccount: JUPITER_REFERRAL_ACCOUNT,
+  });
+
+  try {
+    const proxyRes = await fetch(`${JUPITER_PROXY_BASE}/swap`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    });
+    if (proxyRes.ok) {
+      return (await proxyRes.json()) as { swapTransaction?: string };
+    }
+  } catch {
+    // fallback to direct endpoint
+  }
+
+  const directRes = await fetch('https://quote-api.jup.ag/v6/swap', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body,
+  });
+  if (!directRes.ok) {
+    throw new Error(
+      'تعذر بناء معاملة Jupiter Swap (تأكد من وجود Proxy أو Referral Token Account).'
+    );
+  }
+  return (await directRes.json()) as { swapTransaction?: string };
+}
+
 export const SwapTab: React.FC<SwapTabProps> = ({
   tokens,
   selectedToken,
@@ -109,9 +174,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
 
   const [amountInput, setAmountInput] = useState<string>('0.005');
   const [slippagePct, setSlippagePct] = useState<number>(1.5);
-  const [selectedId, setSelectedId] = useState<string>(
-    QUICK_ASSETS[0].id
-  );
+  const [selectedId, setSelectedId] = useState<string>(QUICK_ASSETS[0].id);
   const [direction, setDirection] = useState<'buy' | 'sell'>('buy');
   const [quoteText, setQuoteText] = useState<string>('0');
   const [minReceivedText, setMinReceivedText] = useState<string>('0');
@@ -197,14 +260,13 @@ export const SwapTab: React.FC<SwapTabProps> = ({
       const outputDecimals = getMintDecimals(outputMint);
       const rawAmount = Math.round(numericAmount * 10 ** inputDecimals);
       const slippageBps = Math.round(slippagePct * 100);
-      const feeParam =
-        JUPITER_FEE_BPS > 0 ? `&platformFeeBps=${JUPITER_FEE_BPS}` : '';
 
-      const url = `https://quote-api.jup.ag/v6/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${rawAmount}&slippageBps=${slippageBps}${feeParam}`;
-      const res = await fetch(url);
-      if (!res.ok) throw new Error('Quote unavailable');
-
-      const data = (await res.json()) as JupiterQuoteResponse;
+      const data = await fetchJupiterQuoteWithFallback({
+        inputMint,
+        outputMint,
+        rawAmount,
+        slippageBps,
+      });
       const rawOut = Number(data?.outAmount ?? 0);
 
       if (rawOut > 0) {
@@ -322,34 +384,19 @@ export const SwapTab: React.FC<SwapTabProps> = ({
       const inputDecimals = getMintDecimals(inputMint);
       const rawAmount = Math.round(numericAmount * 10 ** inputDecimals);
       const slippageBps = Math.round(slippagePct * 100);
-      const feeParam =
-        JUPITER_FEE_BPS > 0 ? `&platformFeeBps=${JUPITER_FEE_BPS}` : '';
 
-      const quoteRes = await fetch(
-        `https://quote-api.jup.ag/v6/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${rawAmount}&slippageBps=${slippageBps}${feeParam}`
-      );
-      if (!quoteRes.ok) {
-        throw new Error('تعذر جلب تسعير Jupiter مع العمولة.');
-      }
-      const quoteResponse = await quoteRes.json();
-
-      const swapRes = await fetch('https://quote-api.jup.ag/v6/swap', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          quoteResponse,
-          userPublicKey: walletAddress,
-          wrapAndUnwrapSol: true,
-          feeAccount: JUPITER_REFERRAL_ACCOUNT,
-        }),
+      const quoteResponse = await fetchJupiterQuoteWithFallback({
+        inputMint,
+        outputMint,
+        rawAmount,
+        slippageBps,
       });
-      if (!swapRes.ok) {
-        throw new Error(
-          'تعذر بناء معاملة Jupiter Swap (تأكد من وجود Referral Token Account للعملة).'
-        );
-      }
 
-      const swapData = (await swapRes.json()) as { swapTransaction?: string };
+      const swapData = await postJupiterSwapWithFallback({
+        quoteResponse,
+        userPublicKey: walletAddress,
+      });
+
       if (!swapData.swapTransaction) {
         throw new Error('لم تُرجع Jupiter معاملة صالحة للتوقيع.');
       }
