@@ -34,7 +34,7 @@ type TransactionBuildResult = Transaction | {
 
 function toTransaction(value: unknown): Transaction {
   if (value instanceof Transaction) return value;
-  const candidate = value as TransactionBuildResult;
+  const candidate = value as { transaction?: Transaction; instructions?: TransactionInstruction[] };
   if (candidate?.transaction instanceof Transaction) return candidate.transaction;
   if (Array.isArray(candidate?.instructions)) {
     const transaction = new Transaction();
