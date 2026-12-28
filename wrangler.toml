@@ -1,6 +1,0 @@
-name = "mitos-token-ingestor"
-main = "src/index.ts"
-compatibility_date = "2025-05-01"
-
-[triggers]
-crons = ["*/15 * * * *"]
