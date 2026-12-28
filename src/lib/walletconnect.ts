@@ -57,6 +57,17 @@ export async function switchWalletCluster(cluster: NetworkCluster): Promise<void
 }
 
 export function getSolanaSignerProvider() {
+  const modal = getWalletAppKit() as
+    | {
+        getProvider?: (namespace: 'solana') => Record<string, unknown> | undefined;
+      }
+    | null;
+
+  const fromAppKit = modal?.getProvider?.('solana');
+  if (fromAppKit && typeof fromAppKit === 'object') {
+    return fromAppKit;
+  }
+
   const adapterProvider = solanaAdapter as unknown as {
     connection?: unknown;
     provider?: unknown;
