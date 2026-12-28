@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mintos-v1';
+const CACHE_NAME = 'mintos-v2';
 const ASSETS = [
   '/',
   '/index.html',
