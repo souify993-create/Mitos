@@ -58,6 +58,7 @@ type SupabaseTokenRow = {
   volume_label?: string | null;
   holders?: number | null;
   created_at?: string | null;
+  cluster?: string | null;
 };
 
 type TradeRow = {
@@ -107,6 +108,7 @@ function mapRowToMintToken(row: SupabaseTokenRow): MintToken {
 
   return {
     id: row.id,
+    cluster: row.cluster === 'devnet' ? 'devnet' : 'mainnet-beta',
     symbol: row.symbol,
     name: row.name,
     mintAddress: row.mint_address ?? null,
