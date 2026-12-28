@@ -12,6 +12,9 @@ type SwapTabProps = {
 };
 
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
+const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+const USDT_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
+
 const JUPITER_REFERRAL_ACCOUNT =
   import.meta.env.VITE_JUPITER_REFERRAL_ACCOUNT ||
   '9JCFpj6GU9PTSSiWU3RSNnXU3wSnteHkQTrcFjUazFj3';
@@ -19,8 +22,32 @@ const JUPITER_FEE_BPS = Math.max(
   0,
   Number(import.meta.env.VITE_JUPITER_FEE_BPS || 50)
 );
+
 const PRESETS = ['0.1', '0.5', '1'];
 const SLIPPAGES = [0.5, 1.5, 3.0];
+
+type QuickAsset = MintToken & { decimals: number };
+
+const QUICK_ASSETS: QuickAsset[] = [
+  {
+    id: 'jupiter-usdc',
+    symbol: 'USDC',
+    name: 'USD Coin (Jupiter)',
+    priceLabel: '1',
+    bondingCurvePct: 100,
+    mintAddress: USDC_MINT,
+    decimals: 6,
+  },
+  {
+    id: 'jupiter-usdt',
+    symbol: 'USDT',
+    name: 'Tether USD (Jupiter)',
+    priceLabel: '1',
+    bondingCurvePct: 100,
+    mintAddress: USDT_MINT,
+    decimals: 6,
+  },
+];
 
 type JupiterQuoteResponse = {
   outAmount?: string;
@@ -48,6 +75,13 @@ function isLikelySolanaMint(value?: string): boolean {
   return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value.trim());
 }
 
+function getMintDecimals(mint?: string): number {
+  if (!mint) return 6;
+  if (mint === SOL_MINT) return 9;
+  if (mint === USDC_MINT || mint === USDT_MINT) return 6;
+  return 6;
+}
+
 function base64ToBytes(base64: string): Uint8Array {
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
@@ -63,10 +97,20 @@ export const SwapTab: React.FC<SwapTabProps> = ({
   walletAddress,
   cluster,
 }) => {
-  const [amountInput, setAmountInput] = useState<string>('0.25');
+  const selectableTokens = useMemo<MintToken[]>(() => {
+    const existingMints = new Set(
+      tokens.map((t) => t.mintAddress?.trim()).filter(Boolean)
+    );
+    const extras = QUICK_ASSETS.filter(
+      (a) => a.mintAddress && !existingMints.has(a.mintAddress)
+    );
+    return [...extras, ...tokens];
+  }, [tokens]);
+
+  const [amountInput, setAmountInput] = useState<string>('0.005');
   const [slippagePct, setSlippagePct] = useState<number>(1.5);
   const [selectedId, setSelectedId] = useState<string>(
-    selectedToken?.id ?? tokens[0]?.id ?? ''
+    QUICK_ASSETS[0].id
   );
   const [direction, setDirection] = useState<'buy' | 'sell'>('buy');
   const [quoteText, setQuoteText] = useState<string>('0');
@@ -78,14 +122,17 @@ export const SwapTab: React.FC<SwapTabProps> = ({
   const [pickerOpen, setPickerOpen] = useState<boolean>(false);
 
   useEffect(() => {
-    if (selectedToken?.id) {
+    if (selectedToken?.id && isLikelySolanaMint(selectedToken.mintAddress)) {
       setSelectedId(selectedToken.id);
     }
   }, [selectedToken]);
 
   const activeToken = useMemo(
-    () => tokens.find((t) => t.id === selectedId) ?? selectedToken ?? tokens[0] ?? null,
-    [tokens, selectedId, selectedToken]
+    () =>
+      selectableTokens.find((t) => t.id === selectedId) ??
+      selectableTokens[0] ??
+      null,
+    [selectableTokens, selectedId]
   );
 
   const fetchQuote = async () => {
@@ -97,7 +144,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
     }
 
     const tokenPriceSol = parsePriceSol(activeToken?.priceLabel);
-    const feeMultiplier = 0.99; // 1% protocol/curve fee estimate
+    const feeMultiplier = 0.99;
     const slippageFactor = Math.max(0, 1 - slippagePct / 100);
 
     const estOut =
@@ -116,12 +163,12 @@ export const SwapTab: React.FC<SwapTabProps> = ({
 
     const curveFallbackText =
       direction === 'buy'
-        ? `${formatNum(estOut)} ${activeToken?.symbol ?? '$TOKEN'}`
+        ? `${formatNum(estOut)} ${activeToken?.symbol ?? 'USDC'}`
         : `${formatNum(estOut)} SOL`;
 
     const curveMinText =
       direction === 'buy'
-        ? `${formatNum(minOut)} ${activeToken?.symbol ?? '$TOKEN'}`
+        ? `${formatNum(minOut)} ${activeToken?.symbol ?? 'USDC'}`
         : `${formatNum(minOut)} SOL`;
 
     const canQueryJupiter =
@@ -143,12 +190,12 @@ export const SwapTab: React.FC<SwapTabProps> = ({
     setLoadingQuote(true);
 
     try {
-      const inputMint = direction === 'buy' ? SOL_MINT : activeToken!.mintAddress;
-      const outputMint = direction === 'buy' ? activeToken!.mintAddress : SOL_MINT;
-      const rawAmount =
-        direction === 'buy'
-          ? Math.round(numericAmount * 1_000_000_000)
-          : Math.round(numericAmount * 1_000_000);
+      const targetMint = activeToken!.mintAddress!;
+      const inputMint = direction === 'buy' ? SOL_MINT : targetMint;
+      const outputMint = direction === 'buy' ? targetMint : SOL_MINT;
+      const inputDecimals = getMintDecimals(inputMint);
+      const outputDecimals = getMintDecimals(outputMint);
+      const rawAmount = Math.round(numericAmount * 10 ** inputDecimals);
       const slippageBps = Math.round(slippagePct * 100);
       const feeParam =
         JUPITER_FEE_BPS > 0 ? `&platformFeeBps=${JUPITER_FEE_BPS}` : '';
@@ -161,16 +208,16 @@ export const SwapTab: React.FC<SwapTabProps> = ({
       const rawOut = Number(data?.outAmount ?? 0);
 
       if (rawOut > 0) {
-        const uiOut = direction === 'buy' ? rawOut / 1_000_000 : rawOut / 1_000_000_000;
+        const uiOut = rawOut / 10 ** outputDecimals;
         const routeLabel = data?.routePlan?.[0]?.swapInfo?.label ?? 'Jupiter v6';
         setQuoteText(
           direction === 'buy'
-            ? `${formatNum(uiOut)} ${activeToken?.symbol ?? '$TOKEN'}`
+            ? `${formatNum(uiOut)} ${activeToken?.symbol ?? 'USDC'}`
             : `${formatNum(uiOut)} SOL`
         );
         setMinReceivedText(
           direction === 'buy'
-            ? `${formatNum(uiOut * slippageFactor)} ${activeToken?.symbol ?? '$TOKEN'}`
+            ? `${formatNum(uiOut * slippageFactor)} ${activeToken?.symbol ?? 'USDC'}`
             : `${formatNum(uiOut * slippageFactor)} SOL`
         );
         setQuoteSource(`Route: ${routeLabel}`);
@@ -193,13 +240,25 @@ export const SwapTab: React.FC<SwapTabProps> = ({
       fetchQuote();
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [amountInput, slippagePct, selectedId, cluster, direction, activeToken?.priceLabel, activeToken?.mintAddress]);
+  }, [
+    amountInput,
+    slippagePct,
+    selectedId,
+    cluster,
+    direction,
+    activeToken?.priceLabel,
+    activeToken?.mintAddress,
+  ]);
 
   const recordTradeAttempt = async (signature: string | null) => {
     if (!isSupabaseConfigured || !supabase || !activeToken || !walletAddress) return;
     try {
+      const isUuid =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          activeToken.id
+        );
       await supabase.from('trades').insert({
-        token_id: isLikelySolanaMint(activeToken.id) ? activeToken.id : null,
+        token_id: isUuid ? activeToken.id : null,
         symbol: activeToken.symbol,
         wallet_address: walletAddress,
         cluster,
@@ -236,7 +295,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
       if (!signer || (!signer.signAndSendTransaction && !signer.request)) {
         await recordTradeAttempt(null);
         setStatusNote(
-          `تم تجهيز أمر ${direction === 'buy' ? 'الشراء' : 'البيع'} لـ ${activeToken?.symbol ?? '$TOKEN'} على ${cluster} (بانتظار مزود توقيع يدعم إرسال المعاملات).`
+          `تم تجهيز أمر ${direction === 'buy' ? 'الشراء' : 'البيع'} لـ ${activeToken?.symbol ?? 'USDC'} على ${cluster} (بانتظار مزود توقيع يدعم إرسال المعاملات).`
         );
         return;
       }
@@ -244,7 +303,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
       if (!hasOnChainProgram) {
         await recordTradeAttempt(null);
         setStatusNote(
-          `التوكن ${activeToken?.symbol ?? '$TOKEN'} حالياً مسجّل في قاعدة البيانات فقط (لا يملك Mint Address منشور على ${cluster} بعد).`
+          `التوكن ${activeToken?.symbol ?? 'TOKEN'} حالياً مسجّل في قاعدة البيانات فقط (لا يملك Mint Address منشور على ${cluster} بعد).`
         );
         return;
       }
@@ -257,12 +316,11 @@ export const SwapTab: React.FC<SwapTabProps> = ({
         return;
       }
 
-      const inputMint = direction === 'buy' ? SOL_MINT : activeToken!.mintAddress;
-      const outputMint = direction === 'buy' ? activeToken!.mintAddress : SOL_MINT;
-      const rawAmount =
-        direction === 'buy'
-          ? Math.round(numericAmount * 1_000_000_000)
-          : Math.round(numericAmount * 1_000_000);
+      const targetMint = activeToken!.mintAddress!;
+      const inputMint = direction === 'buy' ? SOL_MINT : targetMint;
+      const outputMint = direction === 'buy' ? targetMint : SOL_MINT;
+      const inputDecimals = getMintDecimals(inputMint);
+      const rawAmount = Math.round(numericAmount * 10 ** inputDecimals);
       const slippageBps = Math.round(slippagePct * 100);
       const feeParam =
         JUPITER_FEE_BPS > 0 ? `&platformFeeBps=${JUPITER_FEE_BPS}` : '';
@@ -374,7 +432,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
         <div className="flex items-center justify-between text-[11px] text-slate-400">
           <span>You Pay</span>
           <span className="font-semibold text-slate-200">
-            {direction === 'buy' ? 'SOL' : activeToken?.symbol ?? '$SOLARIS'}
+            {direction === 'buy' ? 'SOL' : activeToken?.symbol ?? 'USDC'}
           </span>
         </div>
 
@@ -425,7 +483,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
             onClick={() => setPickerOpen(true)}
             className="inline-flex items-center gap-2 rounded-lg border border-sky-300/25 bg-[#0A1628] px-3 py-1.5 text-[12px] font-bold text-white/95 hover:border-cyan-300/50 transition"
           >
-            <span>{activeToken?.symbol ?? '$SOLARIS'}</span>
+            <span>{activeToken?.symbol ?? 'USDC'}</span>
             <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
           </button>
 
@@ -455,7 +513,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
         {isSubmitting
           ? 'CHECKING WALLET...'
           : walletAddress
-            ? `${direction === 'buy' ? 'BUY' : 'SELL'} ${activeToken?.symbol ?? '$SOLARIS'}`
+            ? `${direction === 'buy' ? 'BUY' : 'SELL'} ${activeToken?.symbol ?? 'USDC'}`
             : 'QUOTE SWAP (CONNECT WALLET)'}
       </button>
 
@@ -480,7 +538,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
             </div>
 
             <div className="max-h-72 overflow-y-auto space-y-1.5">
-              {tokens.map((t) => {
+              {selectableTokens.map((t) => {
                 const isSelected = t.id === activeToken?.id;
                 const initials = t.symbol.replace('$', '').slice(0, 2).toUpperCase() || 'TK';
                 return (
