@@ -109,7 +109,7 @@ function mapRowToMintToken(row: SupabaseTokenRow): MintToken {
     id: row.id,
     symbol: row.symbol,
     name: row.name,
-    mintAddress: row.mint_address ?? row.id,
+    mintAddress: row.mint_address ?? null,
     imageUrl: row.image_url ?? null,
     status,
     bondingCurvePct: Number(row.bonding_curve_pct ?? 0),
