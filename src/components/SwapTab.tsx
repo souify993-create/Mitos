@@ -12,6 +12,13 @@ type SwapTabProps = {
 };
 
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
+const JUPITER_REFERRAL_ACCOUNT =
+  import.meta.env.VITE_JUPITER_REFERRAL_ACCOUNT ||
+  '9JCFpj6GU9PTSSiWU3RSNnXU3wSnteHkQTrcFjUazFj3';
+const JUPITER_FEE_BPS = Math.max(
+  0,
+  Number(import.meta.env.VITE_JUPITER_FEE_BPS || 50)
+);
 const PRESETS = ['0.1', '0.5', '1'];
 const SLIPPAGES = [0.5, 1.5, 3.0];
 
@@ -39,6 +46,15 @@ function parsePriceSol(priceLabel?: string): number {
 function isLikelySolanaMint(value?: string): boolean {
   if (!value) return false;
   return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value.trim());
+}
+
+function base64ToBytes(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
 }
 
 export const SwapTab: React.FC<SwapTabProps> = ({
@@ -134,8 +150,10 @@ export const SwapTab: React.FC<SwapTabProps> = ({
           ? Math.round(numericAmount * 1_000_000_000)
           : Math.round(numericAmount * 1_000_000);
       const slippageBps = Math.round(slippagePct * 100);
+      const feeParam =
+        JUPITER_FEE_BPS > 0 ? `&platformFeeBps=${JUPITER_FEE_BPS}` : '';
 
-      const url = `https://quote-api.jup.ag/v6/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${rawAmount}&slippageBps=${slippageBps}`;
+      const url = `https://quote-api.jup.ag/v6/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${rawAmount}&slippageBps=${slippageBps}${feeParam}`;
       const res = await fetch(url);
       if (!res.ok) throw new Error('Quote unavailable');
 
@@ -231,10 +249,75 @@ export const SwapTab: React.FC<SwapTabProps> = ({
         return;
       }
 
-      // ملاحظة: ربط برنامج المنحنى (Anchor/Program ID) سيُضاف هنا لبناء المعاملة الفعلية
-      await recordTradeAttempt(null);
+      if (cluster !== 'mainnet-beta') {
+        await recordTradeAttempt(null);
+        setStatusNote(
+          'Jupiter Referral يعمل على mainnet-beta فقط. بدّل الشبكة إلى mainnet-beta لتنفيذ Swap بالعمولة.'
+        );
+        return;
+      }
+
+      const inputMint = direction === 'buy' ? SOL_MINT : activeToken!.mintAddress;
+      const outputMint = direction === 'buy' ? activeToken!.mintAddress : SOL_MINT;
+      const rawAmount =
+        direction === 'buy'
+          ? Math.round(numericAmount * 1_000_000_000)
+          : Math.round(numericAmount * 1_000_000);
+      const slippageBps = Math.round(slippagePct * 100);
+      const feeParam =
+        JUPITER_FEE_BPS > 0 ? `&platformFeeBps=${JUPITER_FEE_BPS}` : '';
+
+      const quoteRes = await fetch(
+        `https://quote-api.jup.ag/v6/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${rawAmount}&slippageBps=${slippageBps}${feeParam}`
+      );
+      if (!quoteRes.ok) {
+        throw new Error('تعذر جلب تسعير Jupiter مع العمولة.');
+      }
+      const quoteResponse = await quoteRes.json();
+
+      const swapRes = await fetch('https://quote-api.jup.ag/v6/swap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          quoteResponse,
+          userPublicKey: walletAddress,
+          wrapAndUnwrapSol: true,
+          feeAccount: JUPITER_REFERRAL_ACCOUNT,
+        }),
+      });
+      if (!swapRes.ok) {
+        throw new Error(
+          'تعذر بناء معاملة Jupiter Swap (تأكد من وجود Referral Token Account للعملة).'
+        );
+      }
+
+      const swapData = (await swapRes.json()) as { swapTransaction?: string };
+      if (!swapData.swapTransaction) {
+        throw new Error('لم تُرجع Jupiter معاملة صالحة للتوقيع.');
+      }
+
+      const txBytes = base64ToBytes(swapData.swapTransaction);
+      let signature: string | null = null;
+
+      if (signer.signAndSendTransaction) {
+        const result = await signer.signAndSendTransaction(txBytes);
+        signature = typeof result === 'string' ? result : result?.signature ?? null;
+      } else if (signer.request) {
+        const result = await signer.request({
+          method: 'solana_signAndSendTransaction',
+          params: { transaction: swapData.swapTransaction },
+        });
+        signature =
+          typeof result === 'string'
+            ? result
+            : (result as { signature?: string } | null)?.signature ?? null;
+      }
+
+      await recordTradeAttempt(signature);
       setStatusNote(
-        `المحفظة جاهزة للتوقيع على ${cluster}. الخطوة التالية هي ربط عنوان برنامج منحنى الربط (Program ID) لبناء معاملة ${direction.toUpperCase()}.`
+        signature
+          ? `تم إرسال المعاملة بنجاح (${signature.slice(0, 8)}...) مع تفعيل عمولة الإحالة.`
+          : 'تم إرسال المعاملة إلى المحفظة للتأكيد.'
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'تعذر تنفيذ المعاملة.';
