@@ -21,6 +21,11 @@ jobs:
         run: npm run build
       - name: Validate token ingestor Worker
         run: npx wrangler deploy --dry-run --config ingestor/wrangler.toml
+      - name: Deploy token ingestor Worker
+        run: npx wrangler deploy --config ingestor/wrangler.toml
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Deploy Worker and static assets
         run: npx wrangler deploy --config wrangler.toml
         env:
