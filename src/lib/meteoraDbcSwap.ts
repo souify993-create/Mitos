@@ -5,8 +5,12 @@ import {
 } from '@meteora-ag/dynamic-bonding-curve-sdk';
 import { Connection, PublicKey, Transaction } from '@solana/web3.js';
 import { getSolanaSignerProvider } from './walletconnect';
+import type { NetworkCluster } from '../types/mintos';
 
-const DEVNET_RPC = 'https://api.devnet.solana.com';
+function getRpcUrl(cluster: NetworkCluster): string {
+  if (cluster === 'devnet') return 'https://api.devnet.solana.com';
+  return import.meta.env.VITE_SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com';
+}
 const SOL_DECIMALS = 9;
 const TOKEN_DECIMALS = 6;
 
@@ -34,13 +38,13 @@ function fromBaseUnits(value: BN, decimals: number): string {
   return fraction ? `${whole}.${fraction}` : whole;
 }
 
-async function loadPool(mintAddress: string) {
-  const connection = new Connection(DEVNET_RPC, 'confirmed');
+async function loadPool(mintAddress: string, cluster: NetworkCluster) {
+  const connection = new Connection(getRpcUrl(cluster), 'confirmed');
   const client = new DynamicBondingCurveClient(connection, 'confirmed');
   const baseMint = new PublicKey(mintAddress);
   const poolAccount = await client.state.getPoolByBaseMint(baseMint);
   if (!poolAccount) {
-    throw new Error('لم نعثر على Meteora DBC Pool لهذا التوكن على Devnet.');
+    throw new Error('لم نعثر على Meteora DBC Pool لهذا التوكن على الشبكة المحددة.');
   }
   const virtualPool = await client.state.getPool(poolAccount.publicKey);
   if (!virtualPool) {
@@ -68,13 +72,14 @@ async function loadPool(mintAddress: string) {
   };
 }
 
-export async function getDevnetDbcQuote(params: {
+export async function getMeteoraDbcQuote(params: {
   mintAddress: string;
+  cluster: NetworkCluster;
   direction: SwapDirection;
   amount: string;
   slippageBps: number;
 }): Promise<{ outputAmount: string; minimumAmountOut: string }> {
-  const state = await loadPool(params.mintAddress);
+  const state = await loadPool(params.mintAddress, params.cluster);
   const amountIn = toBaseUnits(
     params.amount,
     params.direction === 'buy' ? SOL_DECIMALS : TOKEN_DECIMALS,
@@ -96,8 +101,9 @@ export async function getDevnetDbcQuote(params: {
   };
 }
 
-export async function executeDevnetDbcSwap(params: {
+export async function executeMeteoraDbcSwap(params: {
   mintAddress: string;
+  cluster: NetworkCluster;
   walletAddress: string;
   direction: SwapDirection;
   amount: string;
@@ -107,7 +113,7 @@ export async function executeDevnetDbcSwap(params: {
   if (!signer?.signTransaction) {
     throw new Error('المحفظة المتصلة لا تدعم توقيع معاملات Solana.');
   }
-  const state = await loadPool(params.mintAddress);
+  const state = await loadPool(params.mintAddress, params.cluster);
   const amountIn = toBaseUnits(
     params.amount,
     params.direction === 'buy' ? SOL_DECIMALS : TOKEN_DECIMALS,

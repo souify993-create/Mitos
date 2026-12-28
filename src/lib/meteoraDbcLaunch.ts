@@ -21,7 +21,10 @@ import {
 import { getSolanaSignerProvider } from './walletconnect';
 import type { NetworkCluster } from '../types/mintos';
 
-const DEVNET_RPC = 'https://api.devnet.solana.com';
+function getRpcUrl(cluster: NetworkCluster): string {
+  if (cluster === 'devnet') return 'https://api.devnet.solana.com';
+  return import.meta.env.VITE_SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com';
+}
 const WRAPPED_SOL_MINT = new PublicKey('So11111111111111111111111111111111111111112');
 
 type WalletSigner = {
@@ -94,9 +97,6 @@ export type MeteoraDbcLaunchResult = {
 export async function launchMeteoraDbcToken(
   input: MeteoraDbcLaunchInput,
 ): Promise<MeteoraDbcLaunchResult> {
-  if (input.cluster !== 'devnet') {
-    throw new Error('Meteora DBC launch is currently enabled on Devnet only. Mainnet remains disabled until Devnet testing is complete.');
-  }
   if (!input.metadataUri || !/^https:\/\//i.test(input.metadataUri)) {
     throw new Error('A public HTTPS token metadata URI is required before creating the pool.');
   }
@@ -107,7 +107,7 @@ export async function launchMeteoraDbcToken(
     throw new Error('Could not access your connected wallet transaction signer.');
   }
 
-  const connection = new Connection(DEVNET_RPC, 'confirmed');
+  const connection = new Connection(getRpcUrl(input.cluster), 'confirmed');
   const client = new DynamicBondingCurveClient(connection, 'confirmed');
   const configKeypair = Keypair.generate();
   const mintKeypair = Keypair.generate();
