@@ -55,27 +55,63 @@ async function signAndSend(
   provider: WalletSigner,
   extraSigner: Keypair,
 ): Promise<string> {
-  const latest = await connection.getLatestBlockhash('confirmed');
-  transaction.feePayer = wallet;
-  transaction.recentBlockhash = latest.blockhash;
-  transaction.partialSign(extraSigner);
-
   if (!provider.signTransaction) {
     throw new Error('Your connected wallet does not support signing Solana transactions.');
   }
-  const signed = await provider.signTransaction(transaction);
-  const signature = await connection.sendRawTransaction(signed.serialize(), {
-    skipPreflight: false,
-    preflightCommitment: 'confirmed',
-  });
-  const confirmation = await connection.confirmTransaction(
-    { signature, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight },
-    'confirmed',
-  );
-  if (confirmation.value.err) {
-    throw new Error(`Solana transaction failed: ${JSON.stringify(confirmation.value.err)}`);
+
+  // Wallet hand-offs (especially mobile deep links) can take long enough for a
+  // blockhash fetched before the prompt to expire. Refresh and re-sign instead
+  // of submitting a transaction that is already stale.
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const latest = await connection.getLatestBlockhash('confirmed');
+    transaction.feePayer = wallet;
+    transaction.recentBlockhash = latest.blockhash;
+    transaction.partialSign(extraSigner);
+
+    const signed = await provider.signTransaction(transaction);
+    const currentBlockHeight = await connection.getBlockHeight('confirmed');
+    if (currentBlockHeight > latest.lastValidBlockHeight) {
+      if (attempt < 3) continue;
+      throw new Error('انتهت صلاحية المعاملة أثناء التوقيع. لم نرسلها؛ أعد المحاولة عندما تكون المحفظة جاهزة.');
+    }
+
+    const signature = await connection.sendRawTransaction(signed.serialize(), {
+      skipPreflight: false,
+      preflightCommitment: 'confirmed',
+      maxRetries: 5,
+    });
+
+    try {
+      const confirmation = await connection.confirmTransaction(
+        { signature, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight },
+        'confirmed',
+      );
+      if (confirmation.value.err) {
+        throw new Error(`Solana transaction failed: ${JSON.stringify(confirmation.value.err)}`);
+      }
+      return signature;
+    } catch (error) {
+      // A confirmation timeout does not prove the transaction failed. Check
+      // the signature history before surfacing an error that could invite a
+      // duplicate launch.
+      const status = await connection.getSignatureStatuses([signature], {
+        searchTransactionHistory: true,
+      });
+      const observed = status.value[0];
+      if (observed?.err) {
+        throw new Error(`Solana transaction failed: ${JSON.stringify(observed.err)}`);
+      }
+      if (observed?.confirmationStatus === 'confirmed' || observed?.confirmationStatus === 'finalized') {
+        return signature;
+      }
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `تم إرسال المعاملة لكن لم نتمكن من تأكيدها بعد. لا تكرر الإطلاق قبل فحص هذه المعاملة: ${signature}. ${detail}`,
+      );
+    }
   }
-  return signature;
+
+  throw new Error('تعذر الحصول على توقيع صالح للمعاملة. لم يكتمل الإرسال.');
 }
 
 export type MeteoraDbcLaunchInput = {
