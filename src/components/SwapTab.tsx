@@ -15,6 +15,10 @@ const SOL_MINT = 'So11111111111111111111111111111111111111112';
 const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const USDT_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
 
+const DEFAULT_MAINNET_RPC =
+  import.meta.env.VITE_SOLANA_RPC_URL ||
+  'https://api.mainnet-beta.solana.com';
+
 const JUPITER_REFERRAL_ACCOUNT =
   import.meta.env.VITE_JUPITER_REFERRAL_ACCOUNT ||
   '9JCFpj6GU9PTSSiWU3RSNnXU3wSnteHkQTrcFjUazFj3';
@@ -58,7 +62,12 @@ type JupiterQuoteResponse = {
   routePlan?: Array<{ swapInfo?: { label?: string } }>;
 };
 
+type SerializableTx = {
+  serialize: () => Uint8Array;
+};
+
 type SignerProviderWithTx = {
+  signTransaction?: (tx: unknown) => Promise<SerializableTx | Uint8Array | string>;
   signAndSendTransaction?: (
     tx: unknown,
     options?: Record<string, unknown>
@@ -92,6 +101,134 @@ function base64ToBytes(base64: string): Uint8Array {
     bytes[i] = binary.charCodeAt(i);
   }
   return bytes;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+async function sendRawTxViaRpc(rawBytes: Uint8Array): Promise<string> {
+  const base64Tx = bytesToBase64(rawBytes);
+  const res = await fetch(DEFAULT_MAINNET_RPC, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'sendTransaction',
+      params: [
+        base64Tx,
+        {
+          encoding: 'base64',
+          skipPreflight: false,
+          preflightCommitment: 'confirmed',
+          maxRetries: 3,
+        },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`فشل إرسال المعاملة إلى RPC (${res.status}).`);
+  }
+
+  const json = (await res.json()) as {
+    result?: string;
+    error?: { message?: string };
+  };
+
+  if (json.error?.message) {
+    throw new Error(`RPC Error: ${json.error.message}`);
+  }
+  if (!json.result) {
+    throw new Error('لم يُرجع RPC توقيع معاملة صالحاً.');
+  }
+  return json.result;
+}
+
+async function signAndSendJupiterTransaction(
+  signer: SignerProviderWithTx,
+  swapTransactionBase64: string
+): Promise<string> {
+  const txBytes = base64ToBytes(swapTransactionBase64);
+
+  // 1) محاولة فك VersionedTransaction عبر @solana/web3.js إن كانت متوفرة
+  let txObject: unknown = txBytes;
+  try {
+    const web3 = (await import('@solana/web3.js')) as {
+      VersionedTransaction?: { deserialize: (bytes: Uint8Array) => unknown };
+    };
+    if (web3?.VersionedTransaction?.deserialize) {
+      txObject = web3.VersionedTransaction.deserialize(txBytes);
+    }
+  } catch {
+    // نكمل بـ txBytes أو request
+  }
+
+  // 2) المسار المفضل على المحافظ: signTransaction ثم sendRawTxViaRpc
+  if (signer.signTransaction) {
+    const signed = await signer.signTransaction(txObject);
+
+    if (signed instanceof Uint8Array) {
+      return sendRawTxViaRpc(signed);
+    }
+    if (
+      signed &&
+      typeof signed === 'object' &&
+      'serialize' in signed &&
+      typeof (signed as SerializableTx).serialize === 'function'
+    ) {
+      return sendRawTxViaRpc((signed as SerializableTx).serialize());
+    }
+    if (typeof signed === 'string') {
+      return sendRawTxViaRpc(base64ToBytes(signed));
+    }
+  }
+
+  // 3) محاولة عبر RPC provider request (solana_signTransaction)
+  if (signer.request) {
+    try {
+      const signedReq = await signer.request({
+        method: 'solana_signTransaction',
+        params: { transaction: swapTransactionBase64 },
+      });
+
+      if (typeof signedReq === 'string') {
+        return sendRawTxViaRpc(base64ToBytes(signedReq));
+      }
+      if (signedReq && typeof signedReq === 'object') {
+        const obj = signedReq as {
+          signedTransaction?: string;
+          transaction?: string;
+          signature?: string;
+        };
+        const raw = obj.signedTransaction || obj.transaction;
+        if (raw) {
+          return sendRawTxViaRpc(base64ToBytes(raw));
+        }
+        if (obj.signature) {
+          return obj.signature;
+        }
+      }
+    } catch {
+      // نجرّب signAndSendTransaction كخيار أخير
+    }
+  }
+
+  // 4) سقوط أخير لمحافظ تدعم signAndSendTransaction مباشرة بكائن مفكوك
+  if (signer.signAndSendTransaction) {
+    const result = await signer.signAndSendTransaction(txObject);
+    const sig = typeof result === 'string' ? result : result?.signature;
+    if (sig) return sig;
+  }
+
+  throw new Error(
+    'المحفظة المتصلة لم تدعم توقيع المعاملة بالصيغة المطلوبة. جرّب فتح الموقع داخل متصفح المحفظة مباشرة.'
+  );
 }
 
 async function fetchJupiterQuote(params: {
@@ -335,7 +472,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
       const signer = getSolanaSignerProvider() as SignerProviderWithTx | null;
       const hasOnChainProgram = isLikelySolanaMint(activeToken?.mintAddress);
 
-      if (!signer || (!signer.signAndSendTransaction && !signer.request)) {
+      if (!signer || (!signer.signTransaction && !signer.signAndSendTransaction && !signer.request)) {
         await recordTradeAttempt(null);
         setStatusNote(
           `تم تجهيز أمر ${direction === 'buy' ? 'الشراء' : 'البيع'} لـ ${activeToken?.symbol ?? 'USDC'} على ${cluster} (بانتظار مزود توقيع يدعم إرسال المعاملات).`
@@ -382,28 +519,14 @@ export const SwapTab: React.FC<SwapTabProps> = ({
         throw new Error('لم تُرجع Jupiter معاملة صالحة للتوقيع.');
       }
 
-      const txBytes = base64ToBytes(swapData.swapTransaction);
-      let signature: string | null = null;
-
-      if (signer.signAndSendTransaction) {
-        const result = await signer.signAndSendTransaction(txBytes);
-        signature = typeof result === 'string' ? result : result?.signature ?? null;
-      } else if (signer.request) {
-        const result = await signer.request({
-          method: 'solana_signAndSendTransaction',
-          params: { transaction: swapData.swapTransaction },
-        });
-        signature =
-          typeof result === 'string'
-            ? result
-            : (result as { signature?: string } | null)?.signature ?? null;
-      }
+      const signature = await signAndSendJupiterTransaction(
+        signer,
+        swapData.swapTransaction
+      );
 
       await recordTradeAttempt(signature);
       setStatusNote(
-        signature
-          ? `تم إرسال المعاملة بنجاح (${signature.slice(0, 8)}...) مع تفعيل عمولة الإحالة.`
-          : 'تم إرسال المعاملة إلى المحفظة للتأكيد.'
+        `تم إرسال المعاملة بنجاح (${signature.slice(0, 8)}...) مع تفعيل عمولة الإحالة.`
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'تعذر تنفيذ المعاملة.';
@@ -539,7 +662,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
         className="w-full rounded-xl bg-gradient-to-b from-slate-100/95 via-sky-100/85 to-sky-200/80 py-2.5 text-[12px] font-bold tracking-wider text-slate-900 shadow-[0_2px_12px_rgba(125,211,252,0.16)] transition hover:brightness-105 disabled:opacity-60"
       >
         {isSubmitting
-          ? 'CHECKING WALLET...'
+          ? 'SIGNING & SENDING...'
           : walletAddress
             ? `${direction === 'buy' ? 'BUY' : 'SELL'} ${activeToken?.symbol ?? 'USDC'}`
             : 'QUOTE SWAP (CONNECT WALLET)'}
