@@ -105,7 +105,7 @@ export function DeployTab({ walletAddress, cluster, onDeploySuccess }: DeployTab
     setStatusMessage(null);
 
     const trimmedName = name.trim();
-    const cleanSymbol = symbol.trim().toUpperCase().replace(/^\\$+/, '');
+    const cleanSymbol = symbol.trim().toUpperCase().replace(/^\$+/, '');
     const cleanMintAddress = mintAddressInput.trim() || undefined;
 
     if (trimmedName.length < 2 || cleanSymbol.length < 2) {
