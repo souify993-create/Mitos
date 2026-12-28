@@ -19,6 +19,8 @@ jobs:
         run: npm install
       - name: Build frontend
         run: npm run build
+      - name: Validate token ingestor Worker
+        run: npx wrangler deploy --dry-run --config ingestor/wrangler.toml
       - name: Deploy Worker and static assets
         run: npx wrangler deploy --config wrangler.toml
         env:
