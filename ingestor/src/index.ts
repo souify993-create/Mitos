@@ -101,27 +101,57 @@ async function fetchExternalSolanaTokens(limit: number) {
 }
 
 async function upsertTokensToSupabase(env: Env, rows: Array<Record<string, unknown>>) {
-  if (rows.length === 0) return { inserted: 0 };
+  if (rows.length === 0) return { inserted: 0, updated: 0 };
 
-  const url = `${env.SUPABASE_URL.replace(/\/+$/, '')}/rest/v1/tokens?on_conflict=mint_address`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      apikey: env.SUPABASE_SERVICE_ROLE_KEY,
-      Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
-      Prefer: 'resolution=merge-duplicates,return=representation',
-    },
-    body: JSON.stringify(rows),
-  });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Supabase upsert failed (${res.status}): ${errText}`);
+  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+    throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY Worker binding.');
   }
 
-  const saved = (await res.json()) as unknown[];
-  return { inserted: Array.isArray(saved) ? saved.length : rows.length };
+  const baseUrl = `${env.SUPABASE_URL.replace(/\\/+$/, '')}`;
+  const headers = {
+    apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+    Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+    'Content-Type': 'application/json',
+  };
+  let inserted = 0;
+  let updated = 0;
+
+  // The current database uses a partial unique index on mint_address.
+  // PostgREST's on_conflict parameter cannot express that index predicate,
+  // so use a simple lookup followed by PATCH or POST without changing schema.
+  for (const row of rows) {
+    const mint = typeof row.mint_address === 'string' ? row.mint_address : '';
+    if (!mint) continue;
+
+    const filter = `mint_address=eq.${encodeURIComponent(mint)}`;
+    const lookup = await fetch(`${baseUrl}` + `/rest/v1/tokens?select=id&${filter}&limit=1`, {
+      headers,
+    });
+    if (!lookup.ok) {
+      throw new Error(`Supabase lookup failed (${lookup.status}): ${await lookup.text()}`);
+    }
+
+    const existing = (await lookup.json()) as Array<{ id: string }>;
+    const save = existing.length > 0
+      ? await fetch(`${baseUrl}` + `/rest/v1/tokens?${filter}`, {
+          method: 'PATCH',
+          headers: { ...headers, Prefer: 'return=minimal' },
+          body: JSON.stringify(row),
+        })
+      : await fetch(`${baseUrl}` + '/rest/v1/tokens', {
+          method: 'POST',
+          headers: { ...headers, Prefer: 'return=minimal' },
+          body: JSON.stringify(row),
+        });
+
+    if (!save.ok) {
+      throw new Error(`Supabase save failed (${save.status}): ${await save.text()}`);
+    }
+    if (existing.length > 0) updated += 1;
+    else inserted += 1;
+  }
+
+  return { inserted, updated };
 }
 
 export default {
