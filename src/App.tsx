@@ -9,7 +9,7 @@ import { SwapTab } from './components/SwapTab';
 import { BottomNav } from './components/BottomNav';
 import { MOCK_TOKENS } from './data/mockTokens';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
-import { getWalletAppKit, isWalletConnectReady, switchWalletCluster } from './lib/walletconnect';
+import { getWalletAppKit, switchWalletCluster } from './lib/walletconnect';
 import { MintToken, NavTab, NetworkCluster, TokenFilter } from './types/mintos';
 
 const FILTERS: Array<{ id: TokenFilter; label: string }> = [
@@ -754,21 +754,6 @@ export function App() {
                     </div>
                   );
                 })}
-              </section>
-              <section className="mintos-card rounded-xl p-4 space-y-3 text-xs">
-                <h2 className="text-sm font-semibold text-white">Settings &amp; network</h2>
-                <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-2">
-                  <span className="shrink-0 text-slate-400">RPC Cluster</span>
-                  <span className="font-semibold text-cyan-200 text-right">{cluster}</span>
-                </div>
-                <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-2">
-                  <span className="shrink-0 text-slate-400">WalletConnect</span>
-                  <span className="font-semibold text-cyan-200 text-right">{isWalletConnectReady() ? 'Configured' : 'Missing Project ID'}</span>
-                </div>
-                <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-2">
-                  <span className="shrink-0 text-slate-400">Supabase Feed</span>
-                  <span className="font-semibold text-white text-right">{isSupabaseConfigured ? 'Connected' : 'Local Mock Fallback'}</span>
-                </div>
               </section>
             </div>
           )}
