@@ -1,5 +1,5 @@
 import React from 'react';
-import { Rocket, ChartNoAxesCombined, ArrowLeftRight, CandlestickChart, Wallet } from 'lucide-react';
+import { Rocket, TrendingUp, ArrowLeftRight, BarChart3, Wallet } from 'lucide-react';
 import { NavTab } from '../types/mintos';
 
 interface BottomNavProps {
@@ -9,9 +9,9 @@ interface BottomNavProps {
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.FC<{ className?: string }> }> = [
   { id: 'deploy', label: 'Deploy', icon: Rocket },
-  { id: 'curves', label: 'Market', icon: ChartNoAxesCombined },
+  { id: 'curves', label: 'Market', icon: TrendingUp },
   { id: 'swap', label: 'Swap', icon: ArrowLeftRight },
-  { id: 'dex', label: 'DEX', icon: CandlestickChart },
+  { id: 'dex', label: 'DEX', icon: BarChart3 },
   { id: 'settings', label: 'Assets', icon: Wallet },
 ];
 
