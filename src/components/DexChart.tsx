@@ -11,8 +11,6 @@ type DexChartProps = {
   symbol: string;
   mintAddress?: string | null;
   cluster: 'mainnet-beta' | 'devnet';
-  basePriceSol: number;
-  bondingCurvePct: number;
   trades: Array<{ id: string; side: string; amount_in: number | string; created_at: string }>;
 };
 
@@ -38,7 +36,7 @@ async function getJson<T>(url: string): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-export const DexChart: React.FC<DexChartProps> = ({ symbol, mintAddress, cluster, trades }) => {
+export const DexChart: React.FC<DexChartProps> = ({ symbol, mintAddress, cluster }) => {
   const [timeframe, setTimeframe] = useState<Timeframe>('24H');
   const [candles, setCandles] = useState<Candle[]>([]);
   const [loading, setLoading] = useState(false);
