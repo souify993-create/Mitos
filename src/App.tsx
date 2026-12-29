@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { DexChart, extractBasePriceSol } from './components/DexChart';
+import { DexChart } from './components/DexChart';
 import { Copy, RefreshCw, Search } from 'lucide-react';
 import { TopBar } from './components/TopBar';
 import { MintLogo } from './components/MintLogo';
@@ -587,10 +587,7 @@ export function App() {
                 <DexChart
                   symbol={selectedToken?.symbol ?? 'TOKEN'}
                   mintAddress={selectedToken?.mintAddress}
-                  cluster={cluster}
-                  basePriceSol={extractBasePriceSol(selectedToken?.priceLabel)}
-                  bondingCurvePct={selectedToken?.bondingCurvePct ?? 0}
-                  trades={tokenTrades}
+                  cluster={selectedToken?.cluster ?? cluster}
                 />
               </div>
           
