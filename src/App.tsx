@@ -582,12 +582,14 @@ export function App() {
                     {selectedToken?.priceLabel ?? '0.0001 SOL'}
                   </div>
                 </div>
-                              <DexChart
-                symbol={selectedToken?.symbol ?? '$SOLARIS'}
-                basePriceSol={extractBasePriceSol(selectedToken?.priceLabel)}
-                bondingCurvePct={selectedToken?.bondingCurvePct ?? 0}
-                trades={tokenTrades}
-              />
+                              <div className="col-span-2 min-w-0">
+                <DexChart
+                  symbol={selectedToken?.symbol ?? '$SOLARIS'}
+                  basePriceSol={extractBasePriceSol(selectedToken?.priceLabel)}
+                  bondingCurvePct={selectedToken?.bondingCurvePct ?? 0}
+                  trades={tokenTrades}
+                />
+              </div>
           
                 <div className="rounded-xl border border-sky-300/15 bg-[#050A14] p-3">
                   <div className="text-[10px] text-slate-400">Mint / ID</div>
