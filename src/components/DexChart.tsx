@@ -75,7 +75,7 @@ export const DexChart: React.FC<DexChartProps> = ({ symbol, mintAddress, cluster
             ? { frame: 'minute', aggregate: 15, limit: 96 }
             : { frame: 'hour', aggregate: 1, limit: 168 };
         const chart = await getJson<GeckoResponse>(
-          `${API}/networks/solana/pools/${encodeURIComponent(poolAddress)}/ohlcv/${interval.frame}?aggregate=${interval.aggregate}&limit=${interval.limit}&currency=usd&token=base`
+          `${API}/networks/solana/pools/${encodeURIComponent(poolAddress)}/ohlcv/${interval.frame}?aggregate=${interval.aggregate}&limit=${interval.limit}&currency=usd&token=${encodeURIComponent(mintAddress)}`
         );
         const rows = (chart.data as { attributes?: { ohlcv_list?: number[][] } } | undefined)?.attributes?.ohlcv_list ?? [];
         const parsed = rows.map((row) => ({
@@ -83,7 +83,7 @@ export const DexChart: React.FC<DexChartProps> = ({ symbol, mintAddress, cluster
           open: Number(row[1]),
           high: Number(row[2]),
           low: Number(row[4]),
-          close: Number(row[3]),
+          close: Number(row[2]),
           volume: Number(row[5]),
         })).filter((c) => [c.time, c.open, c.high, c.low, c.close].every(Number.isFinite) && c.open > 0 && c.low > 0 && c.high > 0 && c.close > 0).reverse();
         if (!parsed.length) throw new Error('No candle history is available for this pool yet.');
