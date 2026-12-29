@@ -14,6 +14,7 @@ export interface MintToken {
   bondingCurvePct: number;
   migrationTarget: string;
   priceLabel: string;
+  priceUsdLabel?: string;
   changePctLabel?: string;
   marketCapLabel: string;
   volumeLabel: string;
