@@ -705,32 +705,39 @@ export function App() {
                         <img src={token.imageUrl} alt="" className="h-10 w-10 rounded-full object-cover bg-slate-800" />
                       ) : (
                         <div className="h-10 w-10 rounded-full bg-slate-800 flex items-center justify-center text-xs font-semibold text-slate-300">
-                          {(token?.symbol ?? 'SPL').replace('
-              <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-2">
-                <span className="shrink-0 text-slate-400">RPC Cluster</span>
-                <span className="font-semibold text-cyan-200 text-right">{cluster}</span>
-              </div>
-              <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-2">
-                <span className="shrink-0 text-slate-400">WalletConnect</span>
-                <span className="font-semibold text-cyan-200 text-right">
-                  {isWalletConnectReady() ? 'Configured' : 'Missing Project ID'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-2">
-                <span className="shrink-0 text-slate-400">Supabase Feed</span>
-                <span className="font-semibold text-white text-right">
-                  {isSupabaseConfigured ? 'Connected' : 'Local Mock Fallback'}
-                </span>
-              </div>
-              <div className="flex items-start justify-between gap-4">
-                <span className="shrink-0 text-slate-400">Wallet</span>
-                <span className="min-w-0 font-mono text-[11px] text-slate-200 break-all text-right">
-                  {walletAddress ?? 'Not connected'}
-                </span>
-              </div>
+                          {(token?.symbol ?? 'SPL').replace('$', '').slice(0, 3)}
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium text-white">{token?.name ?? shortAddr(holding.mint)}</div>
+                        <div className="text-xs text-slate-500">{token?.symbol ?? holding.mint}</div>
+                      </div>
+                      <div className="text-right tabular-nums">
+                        <div className="text-sm font-medium text-white">{holding.amount.toLocaleString(undefined, { maximumFractionDigits: 6 })}</div>
+                        <div className="text-[10px] text-slate-500">tokens</div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+              <section className="mintos-card rounded-xl p-4 space-y-3 text-xs">
+                <h2 className="text-sm font-semibold text-white">Settings &amp; network</h2>
+                <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-2">
+                  <span className="shrink-0 text-slate-400">RPC Cluster</span>
+                  <span className="font-semibold text-cyan-200 text-right">{cluster}</span>
+                </div>
+                <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-2">
+                  <span className="shrink-0 text-slate-400">WalletConnect</span>
+                  <span className="font-semibold text-cyan-200 text-right">{isWalletConnectReady() ? 'Configured' : 'Missing Project ID'}</span>
+                </div>
+                <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-2">
+                  <span className="shrink-0 text-slate-400">Supabase Feed</span>
+                  <span className="font-semibold text-white text-right">{isSupabaseConfigured ? 'Connected' : 'Local Mock Fallback'}</span>
+                </div>
               </section>
             </div>
           )}
+
         </main>
       </div>
 
