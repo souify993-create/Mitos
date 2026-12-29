@@ -55,27 +55,63 @@ async function signAndSend(
   provider: WalletSigner,
   extraSigner: Keypair,
 ): Promise<string> {
-  const latest = await connection.getLatestBlockhash('confirmed');
-  transaction.feePayer = wallet;
-  transaction.recentBlockhash = latest.blockhash;
-  transaction.partialSign(extraSigner);
-
   if (!provider.signTransaction) {
     throw new Error('Your connected wallet does not support signing Solana transactions.');
   }
-  const signed = await provider.signTransaction(transaction);
-  const signature = await connection.sendRawTransaction(signed.serialize(), {
-    skipPreflight: false,
-    preflightCommitment: 'confirmed',
-  });
-  const confirmation = await connection.confirmTransaction(
-    { signature, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight },
-    'confirmed',
-  );
-  if (confirmation.value.err) {
-    throw new Error(`Solana transaction failed: ${JSON.stringify(confirmation.value.err)}`);
+
+  // Wallet hand-offs (especially mobile deep links) can take long enough for a
+  // blockhash fetched before the prompt to expire. Refresh and re-sign instead
+  // of submitting a transaction that is already stale.
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const latest = await connection.getLatestBlockhash('confirmed');
+    transaction.feePayer = wallet;
+    transaction.recentBlockhash = latest.blockhash;
+    transaction.partialSign(extraSigner);
+
+    const signed = await provider.signTransaction(transaction);
+    const currentBlockHeight = await connection.getBlockHeight('confirmed');
+    if (currentBlockHeight > latest.lastValidBlockHeight) {
+      if (attempt < 3) continue;
+      throw new Error('انتهت صلاحية المعاملة أثناء التوقيع. لم نرسلها؛ أعد المحاولة عندما تكون المحفظة جاهزة.');
+    }
+
+    const signature = await connection.sendRawTransaction(signed.serialize(), {
+      skipPreflight: false,
+      preflightCommitment: 'confirmed',
+      maxRetries: 5,
+    });
+
+    try {
+      const confirmation = await connection.confirmTransaction(
+        { signature, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight },
+        'confirmed',
+      );
+      if (confirmation.value.err) {
+        throw new Error(`Solana transaction failed: ${JSON.stringify(confirmation.value.err)}`);
+      }
+      return signature;
+    } catch (error) {
+      // A confirmation timeout does not prove the transaction failed. Check
+      // the signature history before surfacing an error that could invite a
+      // duplicate launch.
+      const status = await connection.getSignatureStatuses([signature], {
+        searchTransactionHistory: true,
+      });
+      const observed = status.value[0];
+      if (observed?.err) {
+        throw new Error(`Solana transaction failed: ${JSON.stringify(observed.err)}`);
+      }
+      if (observed?.confirmationStatus === 'confirmed' || observed?.confirmationStatus === 'finalized') {
+        return signature;
+      }
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `تم إرسال المعاملة لكن لم نتمكن من تأكيدها بعد. لا تكرر الإطلاق قبل فحص هذه المعاملة: ${signature}. ${detail}`,
+      );
+    }
   }
-  return signature;
+
+  throw new Error('تعذر الحصول على توقيع صالح للمعاملة. لم يكتمل الإرسال.');
 }
 
 export type MeteoraDbcLaunchInput = {
@@ -111,6 +147,13 @@ export async function launchMeteoraDbcToken(
   const client = new DynamicBondingCurveClient(connection, 'confirmed');
   const configKeypair = Keypair.generate();
   const mintKeypair = Keypair.generate();
+  // Reuse the already-created Mainnet PoolConfig for its original fee claimer.
+  // Other wallets and Devnet still create their own config as before.
+  const reusableMainnetConfig =
+    input.cluster !== 'devnet' && wallet.toBase58() === '6ZvMZmj61ao7VUu3twwARH1KfbcubtpZZ7Zr2s3gvPb'
+      ? new PublicKey('vc4dbRdSF9iTJqrAcbk8PtuB6dMpYfM2erx37Dyo7mD')
+      : null;
+  const configAddress = reusableMainnetConfig ?? configKeypair.publicKey;
 
   const curveConfig = buildCurve({
     token: {
@@ -160,27 +203,30 @@ export async function launchMeteoraDbcToken(
     migrationQuoteThreshold: 10,
   });
 
-  const configBuild = await client.partner.createConfig2({
-    config: configKeypair.publicKey,
-    feeClaimer: wallet,
-    leftoverReceiver: wallet,
-    payer: wallet,
-    quoteMint: WRAPPED_SOL_MINT,
-    ...curveConfig,
-    transferFeeParameters: null,
-  });
-  const configTransaction = toTransaction(configBuild);
-  const configSignature = await signAndSend(
-    connection,
-    configTransaction,
-    wallet,
-    provider,
-    configKeypair,
-  );
+  let configSignature = '';
+  if (!reusableMainnetConfig) {
+    const configBuild = await client.partner.createConfig2({
+      config: configKeypair.publicKey,
+      feeClaimer: wallet,
+      leftoverReceiver: wallet,
+      payer: wallet,
+      quoteMint: WRAPPED_SOL_MINT,
+      ...curveConfig,
+      transferFeeParameters: null,
+    });
+    const configTransaction = toTransaction(configBuild);
+    configSignature = await signAndSend(
+      connection,
+      configTransaction,
+      wallet,
+      provider,
+      configKeypair,
+    );
+  }
 
   const poolBuild = await client.creator.createPool({
     baseMint: mintKeypair.publicKey,
-    config: configKeypair.publicKey,
+    config: configAddress,
     name: input.name.trim(),
     symbol: input.symbol.trim().toUpperCase().replace(/^\$+/, ''),
     uri: input.metadataUri,
@@ -198,8 +244,8 @@ export async function launchMeteoraDbcToken(
 
   return {
     mintAddress: mintKeypair.publicKey.toBase58(),
-    poolAddress: deriveDbcPoolAddress(WRAPPED_SOL_MINT, mintKeypair.publicKey, configKeypair.publicKey).toBase58(),
-    configAddress: configKeypair.publicKey.toBase58(),
+    poolAddress: deriveDbcPoolAddress(WRAPPED_SOL_MINT, mintKeypair.publicKey, configAddress).toBase58(),
+    configAddress: configAddress.toBase58(),
     configSignature,
     poolSignature,
   };
