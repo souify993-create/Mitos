@@ -132,6 +132,7 @@ function shortAddr(addr?: string | null): string {
 
 export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('curves');
+  const [swapDirection, setSwapDirection] = useState<'buy' | 'sell'>('buy');
   const [filter, setFilter] = useState<TokenFilter>('live');
   const [cluster, setCluster] = useState<NetworkCluster>('mainnet-beta');
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
@@ -393,7 +394,7 @@ export function App() {
 
   const handleTradeToken = (token: MintToken) => {
     setSelectedToken(token);
-    setActiveTab('swap');
+    setActiveTab('dex');
   };
 
   const handleViewChart = (token: MintToken) => {
@@ -563,6 +564,7 @@ export function App() {
               selectedToken={selectedToken}
               walletAddress={walletAddress}
               cluster={cluster}
+              initialDirection={swapDirection}
             />
           )}
 
@@ -579,7 +581,7 @@ export function App() {
                   ) : null}
                   <div className="min-w-0">
                     <h2 className="text-[15px] font-bold text-white truncate">
-                      {selectedToken?.symbol ?? '$SOLARIS'} Bonding Telemetry
+                      {selectedToken?.symbol ?? '$SOLARIS'}
                     </h2>
                     <p className="text-[11px] text-slate-400 truncate">
                       {selectedToken?.migrationTarget ?? 'Raydium Pool Migration'} · {cluster}
@@ -633,7 +635,7 @@ export function App() {
               <div className="space-y-2 pt-1">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold tracking-wider text-slate-300 uppercase">
-                    Recent Trades ({cluster})
+                    Recent Trades
                   </span>
                   <button
                     type="button"
@@ -664,7 +666,7 @@ export function App() {
                           <div className="flex items-center gap-1.5">
                             <span
                               className={`font-bold uppercase ${
-                                tr.side === 'buy' ? 'text-emerald-300' : 'text-amber-300'
+                                tr.side === 'buy' ? 'text-emerald-400' : 'text-red-400'
                               }`}
                             >
                               {tr.side}
@@ -688,13 +690,22 @@ export function App() {
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setActiveTab('swap')}
-                className="w-full rounded-xl bg-gradient-to-b from-white via-sky-100 to-sky-200 py-2.5 text-[12px] font-bold tracking-wider text-slate-950"
-              >
-                OPEN IN SWAP
-              </button>
+              <div className="fixed bottom-[76px] left-0 right-0 z-20 mx-auto grid max-w-md grid-cols-2 gap-3 border-t border-slate-800 bg-[#05080F] px-4 py-3">
+                <button
+                  type="button"
+                  onClick={() => { setSwapDirection('buy'); setActiveTab('swap'); }}
+                  className="rounded-lg bg-[#16A36A] py-3 text-sm font-semibold text-white active:bg-[#128657]"
+                >
+                  Buy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setSwapDirection('sell'); setActiveTab('swap'); }}
+                  className="rounded-lg bg-[#D94B55] py-3 text-sm font-semibold text-white active:bg-[#B83B45]"
+                >
+                  Sell
+                </button>
+              </div>
             </div>
           )}
 
