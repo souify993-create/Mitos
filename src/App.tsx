@@ -52,6 +52,7 @@ type SupabaseTokenRow = {
   bonding_curve_pct?: number | null;
   migration_target?: string | null;
   price_sol?: number | string | null;
+  price_usd?: number | string | null;
   price_change_pct?: number | string | null;
   market_cap_label?: string | null;
   volume_label?: string | null;
@@ -118,6 +119,7 @@ function mapRowToMintToken(row: SupabaseTokenRow): MintToken {
     bondingCurvePct: Number(row.bonding_curve_pct ?? 0),
     migrationTarget: row.migration_target ?? 'Raydium Pool Migration',
     priceLabel: `${Number.isFinite(solPrice) ? solPrice : 0.0001} SOL`,
+    priceUsdLabel: row.price_usd != null && Number(row.price_usd) > 0 ? `${Number(row.price_usd).toLocaleString(undefined, { maximumSignificantDigits: 7 })}` : undefined,
     changePctLabel: `${pct >= 0 ? '+' : ''}${pct}%`,
     marketCapLabel: row.market_cap_label ?? '$0',
     volumeLabel: row.volume_label ?? '$0',
@@ -164,7 +166,28 @@ export function App() {
 
     if (error || !data || data.length === 0) return;
 
-    const mapped = (data as SupabaseTokenRow[]).map(mapRowToMintToken);
+    const wrappedSolMint = 'So11111111111111111111111111111111111111112';
+    const externalRows = (data as SupabaseTokenRow[]).filter((row) => row.mint_address !== wrappedSolMint && row.symbol.replace(/^\\$/, '').toUpperCase() !== 'SOL');
+    const mints = [...new Set(externalRows.map((row) => row.mint_address).filter((mint): mint is string => Boolean(mint)))].slice(0, 30);
+    let usdPrices = new Map<string, number>();
+    if (mints.length) {
+      try {
+        const response = await fetch(`https://api.dexscreener.com/tokens/v1/solana/${mints.map(encodeURIComponent).join(',')}`);
+        if (response.ok) {
+          const pairs = await response.json() as Array<{ baseToken?: { address?: string }; priceUsd?: string; liquidity?: { usd?: number } }>;
+          for (const pair of pairs) {
+            const mint = pair.baseToken?.address;
+            const price = Number(pair.priceUsd);
+            if (mint && Number.isFinite(price) && price > 0 && !usdPrices.has(mint)) usdPrices.set(mint, price);
+          }
+        }
+      } catch { /* keep USD prices unavailable rather than inventing them */ }
+    }
+    const mapped = externalRows.map((row) => {
+      const token = mapRowToMintToken(row);
+      const usd = row.mint_address ? usdPrices.get(row.mint_address) : undefined;
+      return { ...token, priceUsdLabel: usd ? `${usd.toLocaleString(undefined, { maximumSignificantDigits: 7 })}` : token.priceUsdLabel };
+    });
     setTokens(mapped);
     setSelectedToken((prev) => {
       if (!prev) return mapped[0] ?? null;
@@ -508,7 +531,7 @@ export function App() {
               </label>
               <div className="flex items-center justify-between px-1 text-[11px] text-slate-500">
                 <span>{filter === 'popular' ? 'All providers' : filter === 'new' ? 'Recently added' : filter === 'stocks' ? 'Stocks' : 'Solana tokens'}</span>
-                <span>Volume (24h) ↓</span>
+                <span>Price (USD)</span>
               </div>
               {filter === 'stocks' ? (
                 <div className="py-12 text-center text-sm text-slate-500">
@@ -550,7 +573,7 @@ export function App() {
           )}
 
           {activeTab === 'dex' && (
-            <div className="mintos-card rounded-2xl p-4 space-y-3.5">
+            <div className="space-y-3.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
                   {selectedToken?.imageUrl ? (
@@ -590,7 +613,7 @@ export function App() {
                 <div className="rounded-xl border border-sky-300/15 bg-[#050A14] p-3">
                   <div className="text-[10px] text-slate-400">Est. Price</div>
                   <div className="mt-0.5 font-bold text-cyan-200 tabular-nums">
-                    {selectedToken?.priceLabel ?? '0.0001 SOL'}
+                    {selectedToken?.priceUsdLabel ?? '—'}
                   </div>
                 </div>
                               <div className="col-span-2 min-w-0">
