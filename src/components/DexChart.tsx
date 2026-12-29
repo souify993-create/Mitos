@@ -186,20 +186,7 @@ export const DexChart: React.FC<DexChartProps> = ({ symbol, mintAddress, cluster
         {chart && <span>Low ${fmtPrice(chart.min)} · High ${fmtPrice(chart.max)}</span>}
       </div>
 
-      {trades.length > 0 && (
-        <div className="border-t border-slate-800 pt-2">
-          <div className="mb-2 text-[11px] font-semibold text-slate-300">MintOS recorded trades</div>
-          <div className="max-h-24 space-y-1 overflow-y-auto">
-            {trades.slice(0, 8).map((trade) => (
-              <div key={trade.id} className="flex items-center justify-between text-[10px]">
-                <span className={trade.side.toLowerCase() === 'buy' ? 'font-semibold text-emerald-400' : 'font-semibold text-red-400'}>{trade.side.toUpperCase()}</span>
-                <span className="text-slate-400">{new Date(trade.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                <span className="tabular-nums text-slate-300">{trade.amount_in}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+
     </section>
   );
 };
