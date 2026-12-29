@@ -61,6 +61,8 @@ type SupabaseTokenRow = {
   cluster?: string | null;
 };
 
+type WalletHolding = { mint: string; amount: number; decimals: number };
+
 type TradeRow = {
   id: string;
   token_id?: string | null;
@@ -137,6 +139,7 @@ export function App() {
   const [cluster, setCluster] = useState<NetworkCluster>('mainnet-beta');
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [solBalance, setSolBalance] = useState<number | null>(null);
+  const [walletHoldings, setWalletHoldings] = useState<WalletHolding[]>([]);
   const [tokens, setTokens] = useState<MintToken[]>(MOCK_TOKENS);
   const [selectedToken, setSelectedToken] = useState<MintToken | null>(MOCK_TOKENS[0] ?? null);
   const [trades, setTrades] = useState<TradeRow[]>([]);
@@ -318,6 +321,49 @@ export function App() {
     return () => {
       cancelled = true;
     };
+  }, [walletAddress, cluster]);
+
+  useEffect(() => {
+    if (!walletAddress) {
+      setWalletHoldings([]);
+      return;
+    }
+    let cancelled = false;
+    const loadHoldings = async () => {
+      try {
+        const response = await rpcCall<{
+          value?: Array<{
+            account?: {
+              data?: {
+                parsed?: {
+                  info?: {
+                    mint?: string;
+                    tokenAmount?: { uiAmount?: number | null; uiAmountString?: string; decimals?: number };
+                  };
+                };
+              };
+            };
+          }>;
+        }>(getRpcUrl(cluster), 'getTokenAccountsByOwner', [
+          walletAddress,
+          { programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' },
+          { encoding: 'jsonParsed' },
+        ]);
+        const holdings = (response?.value ?? []).map((entry) => {
+          const info = entry.account?.data?.parsed?.info;
+          return {
+            mint: info?.mint ?? '',
+            amount: Number(info?.tokenAmount?.uiAmount ?? info?.tokenAmount?.uiAmountString ?? 0),
+            decimals: Number(info?.tokenAmount?.decimals ?? 0),
+          };
+        }).filter((item) => item.mint && Number.isFinite(item.amount) && item.amount > 0);
+        if (!cancelled) setWalletHoldings(holdings);
+      } catch {
+        if (!cancelled) setWalletHoldings([]);
+      }
+    };
+    void loadHoldings();
+    return () => { cancelled = true; };
   }, [walletAddress, cluster]);
 
   const handleConnectWallet = async () => {
@@ -710,8 +756,83 @@ export function App() {
           )}
 
           {activeTab === 'settings' && (
-            <div className="mintos-card rounded-2xl p-4 space-y-3 text-[12px]">
-              <h2 className="text-[15px] font-bold text-white">Engine &amp; PWA Status</h2>
+            <div className="space-y-4">
+              <section className="mintos-card rounded-xl p-4 space-y-2">
+                <div className="text-xs text-slate-400">Total wallet balance</div>
+                <div className="text-3xl font-semibold tabular-nums text-white">
+                  {solBalance === null ? '—' : solBalance.toFixed(5)} <span className="text-base text-slate-400">SOL</span>
+                </div>
+                <div className="font-mono text-[11px] text-slate-500 break-all">{walletAddress ?? 'Connect wallet to view assets'}</div>
+              </section>
+              <section className="mintos-card rounded-xl p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-white">Your assets</h2>
+                  <span className="text-xs text-slate-500">{walletHoldings.length} tokens</span>
+                </div>
+                {!walletAddress ? (
+                  <p className="text-xs text-slate-400">Connect your wallet to view token balances.</p>
+                ) : walletHoldings.length === 0 ? (
+                  <p className="text-xs text-slate-400">No SPL token balances found on {cluster}.</p>
+                ) : walletHoldings.map((holding) => {
+                  const token = tokens.find((item) => item.mintAddress === holding.mint);
+                  return (
+                    <div key={holding.mint} className="flex items-center gap-3 border-t border-slate-800 pt-3">
+                      {token?.imageUrl ? (
+                        <img src={token.imageUrl} alt="" className="h-10 w-10 rounded-full object-cover bg-slate-800" />
+                      ) : (
+                        <div className="h-10 w-10 rounded-full bg-slate-800 flex items-center justify-center text-xs font-semibold text-slate-300">
+                          {(token?.symbol ?? 'SPL').replace('
+              <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-2">
+                <span className="shrink-0 text-slate-400">RPC Cluster</span>
+                <span className="font-semibold text-cyan-200 text-right">{cluster}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-2">
+                <span className="shrink-0 text-slate-400">WalletConnect</span>
+                <span className="font-semibold text-cyan-200 text-right">
+                  {isWalletConnectReady() ? 'Configured' : 'Missing Project ID'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-2">
+                <span className="shrink-0 text-slate-400">Supabase Feed</span>
+                <span className="font-semibold text-white text-right">
+                  {isSupabaseConfigured ? 'Connected' : 'Local Mock Fallback'}
+                </span>
+              </div>
+              <div className="flex items-start justify-between gap-4">
+                <span className="shrink-0 text-slate-400">Wallet</span>
+                <span className="min-w-0 font-mono text-[11px] text-slate-200 break-all text-right">
+                  {walletAddress ?? 'Not connected'}
+                </span>
+              </div>
+              </section>
+            </div>
+          )}
+        </main>
+      </div>
+
+      <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} />
+    </div>
+  );
+}
+
+export default App;
+, '').slice(0, 3)}
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium text-white">{token?.name ?? shortAddr(holding.mint)}</div>
+                        <div className="text-xs text-slate-500">{token?.symbol ?? holding.mint}</div>
+                      </div>
+                      <div className="text-right tabular-nums">
+                        <div className="text-sm font-medium text-white">{holding.amount.toLocaleString(undefined, { maximumFractionDigits: 6 })}</div>
+                        <div className="text-[10px] text-slate-500">tokens</div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+              <section className="mintos-card rounded-xl p-4 space-y-3 text-xs">
+                <h2 className="text-sm font-semibold text-white">Settings &amp; network</h2>
               <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-2">
                 <span className="shrink-0 text-slate-400">RPC Cluster</span>
                 <span className="font-semibold text-cyan-200 text-right">{cluster}</span>
