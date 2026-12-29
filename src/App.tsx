@@ -482,7 +482,7 @@ export function App() {
   return (
     <div className="min-h-screen w-full mintos-grid-bg text-white pb-24 flex justify-center">
       <div className="w-full max-w-md mx-auto">
-        <TopBar
+        {activeTab !== 'settings' && <TopBar
           walletAddress={walletAddress}
           solBalance={solBalance}
           tps={tps}
@@ -495,7 +495,7 @@ export function App() {
             void switchWalletCluster(next);
             showToast(`Switched RPC cluster to ${next}`);
           }}
-        />
+        />}
 
         <main className="px-3 space-y-3">
           <MintLogo />
