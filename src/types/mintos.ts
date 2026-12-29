@@ -1,4 +1,4 @@
-export type TokenFilter = 'live' | 'upcoming' | 'new' | 'trendy' | 'almost-out';
+export type TokenFilter = 'popular' | 'new' | 'stocks' | 'crypto';
 
 export type NavTab = 'deploy' | 'curves' | 'swap' | 'dex' | 'settings';
 
