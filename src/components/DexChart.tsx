@@ -124,7 +124,7 @@ export const DexChart: React.FC<DexChartProps> = ({ symbol, mintAddress, cluster
   const latest = candles[candles.length - 1];
 
   return (
-    <section className="rounded-xl border border-slate-800 bg-[#080C12] p-3 space-y-3">
+    <section className="w-full space-y-3 bg-transparent p-0">
       <div className="flex items-start justify-between gap-2">
         <div>
           <div className="text-xs font-semibold text-slate-300">Price · USD</div>
