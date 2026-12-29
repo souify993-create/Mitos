@@ -23,6 +23,7 @@ type DexResponse = { pairs?: DexPair[] };
 type TokenProfile = { chainId?: string; tokenAddress?: string; icon?: string };
 
 const DEX = 'https://api.dexscreener.com';
+const WRAPPED_SOL_MINT = 'So11111111111111111111111111111111111111112';
 
 function formatCompactUsd(value?: number): string {
   if (!value || !Number.isFinite(value) || value <= 0) return '$0';
@@ -72,7 +73,7 @@ async function fetchExternalSolanaTokens(limit: number) {
 
   for (const pair of combined) {
     const mint = pair.baseToken?.address?.trim();
-    if (pair.chainId !== 'solana' || !isSolanaPubkey(mint)) continue;
+    if (pair.chainId !== 'solana' || !isSolanaPubkey(mint) || mint === WRAPPED_SOL_MINT) continue;
     const current = bestByMint.get(mint!);
     const score = (pair.liquidity?.usd ?? 0) * 2 + (pair.volume?.h24 ?? 0);
     const currentScore = current
@@ -94,6 +95,7 @@ async function fetchExternalSolanaTokens(limit: number) {
     const name = (pair.baseToken?.name || rawSymbol).slice(0, 48);
     const nativePrice = Number(pair.priceNative);
     const priceSol = Number.isFinite(nativePrice) && nativePrice > 0 ? nativePrice : 0;
+    const priceUsd = Number(pair.priceUsd);
     const changePct = Number(pair.priceChange?.h24 ?? pair.priceChange?.m5 ?? 0);
     const marketCap = pair.marketCap ?? pair.fdv ?? 0;
     const volume24h = pair.volume?.h24 ?? 0;
@@ -112,6 +114,7 @@ async function fetchExternalSolanaTokens(limit: number) {
       bonding_curve_pct: curvePct,
       migration_target: 'Raydium Pool Migration',
       price_sol: priceSol,
+      price_usd: Number.isFinite(priceUsd) && priceUsd > 0 ? priceUsd : null,
       price_change_pct: Number.isFinite(changePct) ? Number(changePct.toFixed(2)) : 0,
       market_cap_label: formatCompactUsd(marketCap),
       volume_label: formatCompactUsd(volume24h),
