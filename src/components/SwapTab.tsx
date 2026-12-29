@@ -10,6 +10,7 @@ type SwapTabProps = {
   selectedToken: MintToken | null;
   walletAddress: string | null;
   cluster: NetworkCluster;
+  initialDirection?: 'buy' | 'sell';
 };
 
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
@@ -260,6 +261,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
   selectedToken,
   walletAddress,
   cluster,
+  initialDirection = 'buy',
 }) => {
   const selectableTokens = useMemo<MintToken[]>(() => {
     const existingMints = new Set(
@@ -274,7 +276,11 @@ export const SwapTab: React.FC<SwapTabProps> = ({
   const [amountInput, setAmountInput] = useState<string>('0.005');
   const [slippagePct, setSlippagePct] = useState<number>(1.5);
   const [selectedId, setSelectedId] = useState<string>(QUICK_ASSETS[0].id);
-  const [direction, setDirection] = useState<'buy' | 'sell'>('buy');
+  const [direction, setDirection] = useState<'buy' | 'sell'>(initialDirection);
+
+  useEffect(() => {
+    setDirection(initialDirection);
+  }, [initialDirection]);
   const [quoteText, setQuoteText] = useState<string>('0');
   const [minReceivedText, setMinReceivedText] = useState<string>('0');
   const [quoteSource, setQuoteSource] = useState<string>('Curve Est.');
