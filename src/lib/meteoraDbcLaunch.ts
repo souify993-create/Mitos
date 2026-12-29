@@ -206,7 +206,7 @@ export async function launchMeteoraDbcToken(
   let configSignature = '';
   if (!reusableMainnetConfig) {
     const configBuild = await client.partner.createConfig2({
-      config: configAddress,
+      config: configKeypair.publicKey,
       feeClaimer: wallet,
       leftoverReceiver: wallet,
       payer: wallet,
@@ -226,7 +226,7 @@ export async function launchMeteoraDbcToken(
 
   const poolBuild = await client.creator.createPool({
     baseMint: mintKeypair.publicKey,
-    config: configKeypair.publicKey,
+    config: configAddress,
     name: input.name.trim(),
     symbol: input.symbol.trim().toUpperCase().replace(/^\$+/, ''),
     uri: input.metadataUri,
