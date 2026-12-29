@@ -2,11 +2,11 @@ import React from 'react';
 
 export const MintLogo: React.FC = () => {
   return (
-    <div className="flex flex-col items-center justify-center py-2 select-none">
-      <div className="flex items-center gap-3">
+    <div className="flex flex-col items-center justify-center py-1.5 select-none">
+      <div className="flex items-center gap-2.5">
         <svg
-          width="48"
-          height="44"
+          width="38"
+          height="35"
           viewBox="0 0 64 58"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
@@ -34,12 +34,12 @@ export const MintLogo: React.FC = () => {
           />
         </svg>
 
-        <span className="text-[40px] leading-none font-bold tracking-tight text-white drop-shadow-[0_0_16px_rgba(255,255,255,0.22)]">
+        <span className="text-[32px] leading-none font-bold tracking-tight text-white drop-shadow-[0_0_16px_rgba(255,255,255,0.22)]">
           MintOS
         </span>
       </div>
 
-      <div className="mt-1 flex items-center gap-2 text-[11px] font-semibold tracking-[0.28em] text-cyan-200/90 uppercase">
+      <div className="mt-1 flex items-center gap-2 text-[10px] font-semibold tracking-[0.24em] text-cyan-200/90 uppercase">
         <span className="h-[1px] w-6 bg-gradient-to-r from-transparent to-cyan-400/70" />
         <span>Solana Token Engine</span>
         <span className="h-[1px] w-6 bg-gradient-to-l from-transparent to-cyan-400/70" />

@@ -10,6 +10,7 @@ type SwapTabProps = {
   selectedToken: MintToken | null;
   walletAddress: string | null;
   cluster: NetworkCluster;
+  initialDirection?: 'buy' | 'sell';
 };
 
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
@@ -260,6 +261,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
   selectedToken,
   walletAddress,
   cluster,
+  initialDirection = 'buy',
 }) => {
   const selectableTokens = useMemo<MintToken[]>(() => {
     const existingMints = new Set(
@@ -274,7 +276,11 @@ export const SwapTab: React.FC<SwapTabProps> = ({
   const [amountInput, setAmountInput] = useState<string>('0.005');
   const [slippagePct, setSlippagePct] = useState<number>(1.5);
   const [selectedId, setSelectedId] = useState<string>(QUICK_ASSETS[0].id);
-  const [direction, setDirection] = useState<'buy' | 'sell'>('buy');
+  const [direction, setDirection] = useState<'buy' | 'sell'>(initialDirection);
+
+  useEffect(() => {
+    setDirection(initialDirection);
+  }, [initialDirection]);
   const [quoteText, setQuoteText] = useState<string>('0');
   const [minReceivedText, setMinReceivedText] = useState<string>('0');
   const [quoteSource, setQuoteSource] = useState<string>('Curve Est.');
@@ -591,7 +597,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
   };
 
   return (
-    <div className="rounded-2xl border border-sky-300/20 bg-[#071120]/88 p-4 space-y-3.5 shadow-[0_10px_28px_rgba(2,8,20,0.45)]">
+    <div className="rounded-xl border border-slate-800 bg-[#0B111B] p-4 space-y-3.5">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <button
@@ -713,7 +719,7 @@ export const SwapTab: React.FC<SwapTabProps> = ({
         type="button"
         disabled={isSubmitting}
         onClick={handleAction}
-        className="w-full rounded-xl bg-gradient-to-b from-slate-100/95 via-sky-100/85 to-sky-200/80 py-2.5 text-[12px] font-bold tracking-wider text-slate-900 shadow-[0_2px_12px_rgba(125,211,252,0.16)] transition hover:brightness-105 disabled:opacity-60"
+        className={`w-full rounded-lg py-3 text-sm font-semibold text-white transition disabled:opacity-60 ${direction === 'buy' ? 'bg-[#16A36A] active:bg-[#128657]' : 'bg-[#D94B55] active:bg-[#B83B45]'}`}
       >
         {isSubmitting
           ? 'SIGNING & SENDING...'

@@ -23,7 +23,7 @@ import type { NetworkCluster } from '../types/mintos';
 
 function getRpcUrl(cluster: NetworkCluster): string {
   if (cluster === 'devnet') return 'https://api.devnet.solana.com';
-  return import.meta.env.VITE_SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com';
+  return 'https://mainnet.helius-rpc.com/?api-key=09b7c4db-079b-4fa5-9d19-31e5c80594f6';
 }
 const WRAPPED_SOL_MINT = new PublicKey('So11111111111111111111111111111111111111112');
 

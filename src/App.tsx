@@ -1,23 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { DexChart, extractBasePriceSol } from './components/DexChart';
-import { Copy, RefreshCw } from 'lucide-react';
+import { DexChart } from './components/DexChart';
+import { Copy, RefreshCw, Search } from 'lucide-react';
 import { TopBar } from './components/TopBar';
 import { MintLogo } from './components/MintLogo';
-import { TokenCard } from './components/TokenCard';
+import { MarketTokenRow } from './components/MarketTokenRow';
 import { DeployTab } from './components/DeployTab';
 import { SwapTab } from './components/SwapTab';
 import { BottomNav } from './components/BottomNav';
 import { MOCK_TOKENS } from './data/mockTokens';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
-import { getWalletAppKit, isWalletConnectReady, switchWalletCluster } from './lib/walletconnect';
+import { getWalletAppKit, switchWalletCluster } from './lib/walletconnect';
 import { MintToken, NavTab, NetworkCluster, TokenFilter } from './types/mintos';
 
 const FILTERS: Array<{ id: TokenFilter; label: string }> = [
-  { id: 'live', label: 'Live Tokens' },
-  { id: 'upcoming', label: 'Upcoming' },
+  { id: 'popular', label: 'Popular' },
   { id: 'new', label: 'New' },
-  { id: 'trendy', label: 'Trendy' },
-  { id: 'almost-out', label: 'Almost Out' },
+  { id: 'stocks', label: 'Stocks' },
+  { id: 'crypto', label: 'Crypto' },
 ];
 
 type SolanaProvider = {
@@ -53,6 +52,7 @@ type SupabaseTokenRow = {
   bonding_curve_pct?: number | null;
   migration_target?: string | null;
   price_sol?: number | string | null;
+  price_usd?: number | string | null;
   price_change_pct?: number | string | null;
   market_cap_label?: string | null;
   volume_label?: string | null;
@@ -60,6 +60,8 @@ type SupabaseTokenRow = {
   created_at?: string | null;
   cluster?: string | null;
 };
+
+type WalletHolding = { mint: string; amount: number; decimals: number };
 
 type TradeRow = {
   id: string;
@@ -117,6 +119,7 @@ function mapRowToMintToken(row: SupabaseTokenRow): MintToken {
     bondingCurvePct: Number(row.bonding_curve_pct ?? 0),
     migrationTarget: row.migration_target ?? 'Raydium Pool Migration',
     priceLabel: `${Number.isFinite(solPrice) ? solPrice : 0.0001} SOL`,
+    priceUsdLabel: row.price_usd != null && Number(row.price_usd) > 0 ? `${Number(row.price_usd).toLocaleString(undefined, { maximumSignificantDigits: 7 })}` : undefined,
     changePctLabel: `${pct >= 0 ? '+' : ''}${pct}%`,
     marketCapLabel: row.market_cap_label ?? '$0',
     volumeLabel: row.volume_label ?? '$0',
@@ -132,10 +135,13 @@ function shortAddr(addr?: string | null): string {
 
 export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('curves');
-  const [filter, setFilter] = useState<TokenFilter>('live');
+  const [swapDirection, setSwapDirection] = useState<'buy' | 'sell'>('buy');
+  const [filter, setFilter] = useState<TokenFilter>('popular');
+  const [marketSearch, setMarketSearch] = useState('');
   const [cluster, setCluster] = useState<NetworkCluster>('mainnet-beta');
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [solBalance, setSolBalance] = useState<number | null>(null);
+  const [walletHoldings, setWalletHoldings] = useState<WalletHolding[]>([]);
   const [tokens, setTokens] = useState<MintToken[]>(MOCK_TOKENS);
   const [selectedToken, setSelectedToken] = useState<MintToken | null>(MOCK_TOKENS[0] ?? null);
   const [trades, setTrades] = useState<TradeRow[]>([]);
@@ -160,7 +166,28 @@ export function App() {
 
     if (error || !data || data.length === 0) return;
 
-    const mapped = (data as SupabaseTokenRow[]).map(mapRowToMintToken);
+    const wrappedSolMint = 'So11111111111111111111111111111111111111112';
+    const externalRows = (data as SupabaseTokenRow[]).filter((row) => row.mint_address !== wrappedSolMint && row.symbol.replace(/^\\$/, '').toUpperCase() !== 'SOL');
+    const mints = [...new Set(externalRows.map((row) => row.mint_address).filter((mint): mint is string => Boolean(mint)))].slice(0, 30);
+    let usdPrices = new Map<string, number>();
+    if (mints.length) {
+      try {
+        const response = await fetch(`https://api.dexscreener.com/tokens/v1/solana/${mints.map(encodeURIComponent).join(',')}`);
+        if (response.ok) {
+          const pairs = await response.json() as Array<{ baseToken?: { address?: string }; priceUsd?: string; liquidity?: { usd?: number } }>;
+          for (const pair of pairs) {
+            const mint = pair.baseToken?.address;
+            const price = Number(pair.priceUsd);
+            if (mint && Number.isFinite(price) && price > 0 && !usdPrices.has(mint)) usdPrices.set(mint, price);
+          }
+        }
+      } catch { /* keep USD prices unavailable rather than inventing them */ }
+    }
+    const mapped = externalRows.map((row) => {
+      const token = mapRowToMintToken(row);
+      const usd = row.mint_address ? usdPrices.get(row.mint_address) : undefined;
+      return { ...token, priceUsdLabel: usd ? `${usd.toLocaleString(undefined, { maximumSignificantDigits: 7 })}` : token.priceUsdLabel };
+    });
     setTokens(mapped);
     setSelectedToken((prev) => {
       if (!prev) return mapped[0] ?? null;
@@ -319,6 +346,59 @@ export function App() {
     };
   }, [walletAddress, cluster]);
 
+  useEffect(() => {
+    if (!walletAddress) {
+      setWalletHoldings([]);
+      return;
+    }
+    let cancelled = false;
+    const loadHoldings = async () => {
+      try {
+        type TokenAccountsResponse = {
+          value?: Array<{
+            account?: {
+              data?: {
+                parsed?: {
+                  info?: {
+                    mint?: string;
+                    tokenAmount?: { uiAmount?: number | null; uiAmountString?: string; decimals?: number };
+                  };
+                };
+              };
+            };
+          }>;
+        };
+        const [legacyResponse, token2022Response] = await Promise.all([
+          rpcCall<TokenAccountsResponse>(getRpcUrl(cluster), 'getTokenAccountsByOwner', [
+            walletAddress,
+            { programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' },
+            { encoding: 'jsonParsed' },
+          ]),
+          rpcCall<TokenAccountsResponse>(getRpcUrl(cluster), 'getTokenAccountsByOwner', [
+            walletAddress,
+            { programId: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb' },
+            { encoding: 'jsonParsed' },
+          ]),
+        ]);
+        const holdings = [...(legacyResponse?.value ?? []), ...(token2022Response?.value ?? [])]
+          .map((entry) => {
+            const info = entry.account?.data?.parsed?.info;
+            return {
+              mint: info?.mint ?? '',
+              amount: Number(info?.tokenAmount?.uiAmount ?? info?.tokenAmount?.uiAmountString ?? 0),
+              decimals: Number(info?.tokenAmount?.decimals ?? 0),
+            };
+          })
+          .filter((item) => item.mint && Number.isFinite(item.amount) && item.amount > 0);
+        if (!cancelled) setWalletHoldings(holdings);
+      } catch {
+        if (!cancelled) setWalletHoldings([]);
+      }
+    };
+    void loadHoldings();
+    return () => { cancelled = true; };
+  }, [walletAddress, cluster]);
+
   const handleConnectWallet = async () => {
     const modal = getWalletAppKit() as AppKitWithAccountSubscription | null;
     if (modal) {
@@ -345,55 +425,44 @@ export function App() {
     }
   };
 
-  const featuredToken = useMemo(
-    () => tokens.find((t) => t.status === 'ALMOST_OUT') ?? tokens[0],
-    [tokens]
-  );
-
-  const trendyTokens = useMemo(
-    () =>
-      tokens.filter(
-        (t) => t.id !== featuredToken?.id && (t.status === 'TRENDY' || t.status === 'LIVE')
-      ),
-    [tokens, featuredToken]
-  );
-
-  const newTokens = useMemo(
-    () => tokens.filter((t) => t.status === 'NEW'),
-    [tokens]
-  );
-
-  const upcomingTokens = useMemo(
-    () => tokens.filter((t) => t.status === 'UPCOMING'),
-    [tokens]
-  );
-
   const filteredTokens = useMemo(() => {
-    switch (filter) {
-      case 'upcoming':
-        return upcomingTokens;
-      case 'new':
-        return newTokens;
-      case 'trendy':
-        return tokens.filter((t) => t.status === 'TRENDY' || t.status === 'ALMOST_OUT');
-      case 'almost-out':
-        return tokens.filter((t) => t.bondingCurvePct >= 65);
-      case 'live':
-      default:
-        return tokens.filter((t) => t.id !== featuredToken?.id);
+    const normalizedSearch = marketSearch.trim().toLowerCase();
+    let result = filter === 'new'
+      ? tokens.filter((token) => token.status === 'NEW')
+      : filter === 'stocks'
+        ? []
+        : tokens.slice();
+
+    if (normalizedSearch) {
+      result = result.filter((token) =>
+        token.name.toLowerCase().includes(normalizedSearch) ||
+        token.symbol.toLowerCase().includes(normalizedSearch) ||
+        (token.mintAddress ?? '').toLowerCase().includes(normalizedSearch)
+      );
     }
-  }, [filter, tokens, featuredToken, upcomingTokens, newTokens]);
+
+    if (filter === 'popular') {
+      const volumeValue = (value: string) => {
+        const match = value.replace(/[$,]/g, '').match(/[\\d.]+/);
+        const number = match ? Number(match[0]) : 0;
+        return value.includes('M') ? number * 1_000_000 : value.includes('K') ? number * 1_000 : number;
+      };
+      result.sort((left, right) => volumeValue(right.volumeLabel) - volumeValue(left.volumeLabel));
+    }
+    return result;
+  }, [filter, tokens, marketSearch]);
 
   const tokenTrades = useMemo(() => {
-    if (!selectedToken) return trades;
-    const sym = selectedToken.symbol.toUpperCase();
-    const matched = trades.filter((tr) => tr.symbol?.toUpperCase() === sym);
-    return matched.length > 0 ? matched : trades;
-  }, [trades, selectedToken]);
+    if (!selectedToken) return [];
+    return trades.filter((tr) =>
+      tr.cluster === cluster &&
+      (tr.token_id === selectedToken.id || tr.symbol?.toUpperCase() === selectedToken.symbol.toUpperCase())
+    );
+  }, [trades, selectedToken, cluster]);
 
   const handleTradeToken = (token: MintToken) => {
     setSelectedToken(token);
-    setActiveTab('swap');
+    setActiveTab('dex');
   };
 
   const handleViewChart = (token: MintToken) => {
@@ -413,7 +482,7 @@ export function App() {
   return (
     <div className="min-h-screen w-full mintos-grid-bg text-white pb-24 flex justify-center">
       <div className="w-full max-w-md mx-auto">
-        <TopBar
+        {activeTab === 'settings' && <TopBar
           walletAddress={walletAddress}
           solBalance={solBalance}
           tps={tps}
@@ -426,7 +495,7 @@ export function App() {
             void switchWalletCluster(next);
             showToast(`Switched RPC cluster to ${next}`);
           }}
-        />
+        />}
 
         <main className="px-3 space-y-3">
           <MintLogo />
@@ -438,110 +507,46 @@ export function App() {
           )}
 
           {activeTab === 'curves' && (
-            <>
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                {FILTERS.map((f) => {
-                  const active = filter === f.id;
-                  return (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setFilter(f.id)}
-                      className={`shrink-0 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[11px] font-semibold transition ${
-                        active
-                          ? 'mintos-pill-active text-white'
-                          : 'border border-slate-700/80 bg-[#091120]/85 text-slate-300 hover:border-cyan-400/40'
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  );
-                })}
+            <section className="space-y-3">
+              <div className="flex items-center gap-5 overflow-x-auto border-b border-slate-800 px-1 no-scrollbar">
+                {FILTERS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setFilter(item.id)}
+                    className={`shrink-0 border-b-2 px-1 pb-3 pt-2 text-sm font-semibold ${filter === item.id ? 'border-white text-white' : 'border-transparent text-slate-500'}`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
               </div>
-
-              {filter === 'live' ? (
-                <div className="space-y-3">
-                  {featuredToken && (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-1.5 px-1 text-[10px] font-bold tracking-widest text-emerald-300 uppercase">
-                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                        ALMOST OUT · GRADUATING SOON
-                      </div>
-                      <TokenCard
-                        token={featuredToken}
-                        featured
-                        onTrade={handleTradeToken}
-                        onViewChart={handleViewChart}
-                      />
-                    </div>
-                  )}
-
-                  {trendyTokens.length > 0 && (
-                    <div className="space-y-2">
-                      <div className="px-1 text-[10px] font-bold tracking-widest text-slate-300 uppercase">
-                        TRENDY &amp; LIVE
-                      </div>
-                      {trendyTokens.map((token) => (
-                        <TokenCard
-                          key={token.id}
-                          token={token}
-                          onTrade={handleTradeToken}
-                          onViewChart={handleViewChart}
-                        />
-                      ))}
-                    </div>
-                  )}
-
-                  {newTokens.length > 0 && (
-                    <div className="space-y-2">
-                      <div className="px-1 text-[10px] font-bold tracking-widest text-slate-300 uppercase">
-                        NEWLY LAUNCHED
-                      </div>
-                      {newTokens.map((token) => (
-                        <TokenCard
-                          key={token.id}
-                          token={token}
-                          onTrade={handleTradeToken}
-                          onViewChart={handleViewChart}
-                        />
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="space-y-2">
-                    <div className="px-1 text-[10px] font-bold tracking-widest text-slate-300 uppercase">
-                      UPCOMING / WHITELIST
-                    </div>
-                    {upcomingTokens.map((token) => (
-                      <TokenCard
-                        key={token.id}
-                        token={token}
-                        onTrade={handleTradeToken}
-                        onViewChart={handleViewChart}
-                      />
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('deploy')}
-                      className="w-full rounded-xl border border-amber-400/30 bg-[#12100A]/90 px-3 py-2.5 text-center text-[11px] font-semibold text-amber-200 hover:border-amber-300/60"
-                    >
-                      BIG BANG Utility: Launch free with 10k $BIGBANG
-                    </button>
-                  </div>
+              <label className="flex items-center gap-2 rounded-full bg-[#171A22] px-4 py-3 text-sm text-slate-400">
+                <Search className="h-4 w-4 shrink-0" />
+                <input
+                  value={marketSearch}
+                  onChange={(event) => setMarketSearch(event.target.value)}
+                  placeholder="Search market"
+                  className="min-w-0 flex-1 bg-transparent text-white outline-none placeholder:text-slate-500"
+                />
+              </label>
+              <div className="flex items-center justify-between px-1 text-[11px] text-slate-500">
+                <span>{filter === 'popular' ? 'All providers' : filter === 'new' ? 'Recently added' : filter === 'stocks' ? 'Stocks' : 'Solana tokens'}</span>
+                <span>Price (USD)</span>
+              </div>
+              {filter === 'stocks' ? (
+                <div className="py-12 text-center text-sm text-slate-500">
+                  Stock market data is not connected yet.
                 </div>
-              ) : (
-                <div className="space-y-2.5">
+              ) : filteredTokens.length > 0 ? (
+                <div>
                   {filteredTokens.map((token) => (
-                    <TokenCard
-                      key={token.id}
-                      token={token}
-                      onTrade={handleTradeToken}
-                      onViewChart={handleViewChart}
-                    />
+                    <MarketTokenRow key={token.id} token={token} onOpen={handleViewChart} />
                   ))}
                 </div>
+              ) : (
+                <div className="py-12 text-center text-sm text-slate-500">No tokens found.</div>
               )}
-            </>
+            </section>
           )}
 
           {activeTab === 'deploy' && (
@@ -563,11 +568,12 @@ export function App() {
               selectedToken={selectedToken}
               walletAddress={walletAddress}
               cluster={cluster}
+              initialDirection={swapDirection}
             />
           )}
 
           {activeTab === 'dex' && (
-            <div className="mintos-card rounded-2xl p-4 space-y-3.5">
+            <div className="space-y-3.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
                   {selectedToken?.imageUrl ? (
@@ -579,7 +585,7 @@ export function App() {
                   ) : null}
                   <div className="min-w-0">
                     <h2 className="text-[15px] font-bold text-white truncate">
-                      {selectedToken?.symbol ?? '$SOLARIS'} Bonding Telemetry
+                      {selectedToken?.symbol ?? '$SOLARIS'}
                     </h2>
                     <p className="text-[11px] text-slate-400 truncate">
                       {selectedToken?.migrationTarget ?? 'Raydium Pool Migration'} · {cluster}
@@ -607,15 +613,16 @@ export function App() {
                 <div className="rounded-xl border border-sky-300/15 bg-[#050A14] p-3">
                   <div className="text-[10px] text-slate-400">Est. Price</div>
                   <div className="mt-0.5 font-bold text-cyan-200 tabular-nums">
-                    {selectedToken?.priceLabel ?? '0.0001 SOL'}
+                    {selectedToken?.priceUsdLabel ?? '—'}
                   </div>
                 </div>
-                              <DexChart
-                symbol={selectedToken?.symbol ?? '$SOLARIS'}
-                basePriceSol={extractBasePriceSol(selectedToken?.priceLabel)}
-                bondingCurvePct={selectedToken?.bondingCurvePct ?? 0}
-                trades={tokenTrades}
-              />
+                              <div className="col-span-2 min-w-0">
+                <DexChart
+                  symbol={selectedToken?.symbol ?? 'TOKEN'}
+                  mintAddress={selectedToken?.mintAddress}
+                  cluster={selectedToken?.cluster ?? cluster}
+                />
+              </div>
           
                 <div className="rounded-xl border border-sky-300/15 bg-[#050A14] p-3">
                   <div className="text-[10px] text-slate-400">Mint / ID</div>
@@ -633,7 +640,7 @@ export function App() {
               <div className="space-y-2 pt-1">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold tracking-wider text-slate-300 uppercase">
-                    Recent Trades ({cluster})
+                    Recent Trades
                   </span>
                   <button
                     type="button"
@@ -664,7 +671,7 @@ export function App() {
                           <div className="flex items-center gap-1.5">
                             <span
                               className={`font-bold uppercase ${
-                                tr.side === 'buy' ? 'text-emerald-300' : 'text-amber-300'
+                                tr.side === 'buy' ? 'text-emerald-400' : 'text-red-400'
                               }`}
                             >
                               {tr.side}
@@ -688,43 +695,69 @@ export function App() {
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setActiveTab('swap')}
-                className="w-full rounded-xl bg-gradient-to-b from-white via-sky-100 to-sky-200 py-2.5 text-[12px] font-bold tracking-wider text-slate-950"
-              >
-                OPEN IN SWAP
-              </button>
+              <div className="fixed bottom-[76px] left-0 right-0 z-20 mx-auto grid max-w-md grid-cols-2 gap-3 border-t border-slate-800 bg-[#05080F] px-4 py-3">
+                <button
+                  type="button"
+                  onClick={() => { setSwapDirection('buy'); setActiveTab('swap'); }}
+                  className="rounded-lg bg-[#16A36A] py-3 text-sm font-semibold text-white active:bg-[#128657]"
+                >
+                  Buy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setSwapDirection('sell'); setActiveTab('swap'); }}
+                  className="rounded-lg bg-[#D94B55] py-3 text-sm font-semibold text-white active:bg-[#B83B45]"
+                >
+                  Sell
+                </button>
+              </div>
             </div>
           )}
 
           {activeTab === 'settings' && (
-            <div className="mintos-card rounded-2xl p-4 space-y-3 text-[12px]">
-              <h2 className="text-[15px] font-bold text-white">Engine &amp; PWA Status</h2>
-              <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-2">
-                <span className="shrink-0 text-slate-400">RPC Cluster</span>
-                <span className="font-semibold text-cyan-200 text-right">{cluster}</span>
-              </div>
-              <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-2">
-                <span className="shrink-0 text-slate-400">WalletConnect</span>
-                <span className="font-semibold text-cyan-200 text-right">
-                  {isWalletConnectReady() ? 'Configured' : 'Missing Project ID'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-2">
-                <span className="shrink-0 text-slate-400">Supabase Feed</span>
-                <span className="font-semibold text-white text-right">
-                  {isSupabaseConfigured ? 'Connected' : 'Local Mock Fallback'}
-                </span>
-              </div>
-              <div className="flex items-start justify-between gap-4">
-                <span className="shrink-0 text-slate-400">Wallet</span>
-                <span className="min-w-0 font-mono text-[11px] text-slate-200 break-all text-right">
-                  {walletAddress ?? 'Not connected'}
-                </span>
-              </div>
+            <div className="space-y-4">
+              <section className="mintos-card rounded-xl p-4 space-y-2">
+                <div className="text-xs text-slate-400">Total wallet balance</div>
+                <div className="text-3xl font-semibold tabular-nums text-white">
+                  {solBalance === null ? '—' : solBalance.toFixed(5)} <span className="text-base text-slate-400">SOL</span>
+                </div>
+                <div className="font-mono text-[11px] text-slate-500 break-all">{walletAddress ?? 'Connect wallet to view assets'}</div>
+              </section>
+              <section className="mintos-card rounded-xl p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-white">Your assets</h2>
+                  <span className="text-xs text-slate-500">{walletHoldings.length} tokens</span>
+                </div>
+                {!walletAddress ? (
+                  <p className="text-xs text-slate-400">Connect your wallet to view token balances.</p>
+                ) : walletHoldings.length === 0 ? (
+                  <p className="text-xs text-slate-400">No SPL token balances found on {cluster}.</p>
+                ) : walletHoldings.map((holding) => {
+                  const token = tokens.find((item) => item.mintAddress === holding.mint);
+                  return (
+                    <div key={holding.mint} className="flex items-center gap-3 border-t border-slate-800 pt-3">
+                      {token?.imageUrl ? (
+                        <img src={token.imageUrl} alt="" className="h-10 w-10 rounded-full object-cover bg-slate-800" />
+                      ) : (
+                        <div className="h-10 w-10 rounded-full bg-slate-800 flex items-center justify-center text-xs font-semibold text-slate-300">
+                          {(token?.symbol ?? 'SPL').replace('$', '').slice(0, 3)}
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium text-white">{token?.name ?? shortAddr(holding.mint)}</div>
+                        <div className="text-xs text-slate-500">{token?.symbol ?? holding.mint}</div>
+                      </div>
+                      <div className="text-right tabular-nums">
+                        <div className="text-sm font-medium text-white">{holding.amount.toLocaleString(undefined, { maximumFractionDigits: 6 })}</div>
+                        <div className="text-[10px] text-slate-500">tokens</div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
             </div>
           )}
+
         </main>
       </div>
 

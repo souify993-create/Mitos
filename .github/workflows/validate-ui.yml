@@ -1,0 +1,29 @@
+name: Validate MintOS UI changes
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches:
+      - design/trust-wallet-style-ui
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install dependencies
+        run: npm install
+      - name: Build frontend
+        run: npm run build
+        env:
+          VITE_SUPABASE_URL: https://dyevvuhpsdgbipxfvurk.supabase.co
+          VITE_SUPABASE_ANON_KEY: sb_publishable_4F8febpl51hJ_Y-GrRLmhw_EyInggsk
+          VITE_WALLETCONNECT_PROJECT_ID: 687caa63762941c4e57bd991b4537cfd
+      - name: Validate token ingestor Worker
+        run: npx wrangler deploy --dry-run --config ingestor/wrangler.toml
