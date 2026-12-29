@@ -21,7 +21,6 @@ jobs:
           VITE_SUPABASE_URL: https://dyevvuhpsdgbipxfvurk.supabase.co
           VITE_SUPABASE_ANON_KEY: sb_publishable_4F8febpl51hJ_Y-GrRLmhw_EyInggsk
           VITE_WALLETCONNECT_PROJECT_ID: 687caa63762941c4e57bd991b4537cfd
-          VITE_SOLANA_RPC_URL: ${{ secrets.VITE_SOLANA_RPC_URL }}
       - name: Deploy isolated preview Worker
         run: |
           sed 's/^name = "mitos"$/name = "mitos-preview"/' wrangler.toml > wrangler.preview.toml
