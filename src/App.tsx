@@ -482,7 +482,7 @@ export function App() {
   return (
     <div className="min-h-screen w-full mintos-grid-bg text-white pb-24 flex justify-center">
       <div className="w-full max-w-md mx-auto">
-        {activeTab !== 'settings' && <TopBar
+        {activeTab === 'settings' && <TopBar
           walletAddress={walletAddress}
           solBalance={solBalance}
           tps={tps}
