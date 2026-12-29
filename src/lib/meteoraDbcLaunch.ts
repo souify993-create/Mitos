@@ -147,6 +147,13 @@ export async function launchMeteoraDbcToken(
   const client = new DynamicBondingCurveClient(connection, 'confirmed');
   const configKeypair = Keypair.generate();
   const mintKeypair = Keypair.generate();
+  // Reuse the already-created Mainnet PoolConfig for its original fee claimer.
+  // Other wallets and Devnet still create their own config as before.
+  const reusableMainnetConfig =
+    input.cluster !== 'devnet' && wallet.toBase58() === '6ZvMZmj61ao7VUu3twwARH1KfbcubtpZZ7Zr2s3gvPb'
+      ? new PublicKey('vc4dbRdSF9iTJqrAcbk8PtuB6dMpYfM2erx37Dyo7mD')
+      : null;
+  const configAddress = reusableMainnetConfig ?? configKeypair.publicKey;
 
   const curveConfig = buildCurve({
     token: {
@@ -196,23 +203,26 @@ export async function launchMeteoraDbcToken(
     migrationQuoteThreshold: 10,
   });
 
-  const configBuild = await client.partner.createConfig2({
-    config: configKeypair.publicKey,
-    feeClaimer: wallet,
-    leftoverReceiver: wallet,
-    payer: wallet,
-    quoteMint: WRAPPED_SOL_MINT,
-    ...curveConfig,
-    transferFeeParameters: null,
-  });
-  const configTransaction = toTransaction(configBuild);
-  const configSignature = await signAndSend(
-    connection,
-    configTransaction,
-    wallet,
-    provider,
-    configKeypair,
-  );
+  let configSignature = '';
+  if (!reusableMainnetConfig) {
+    const configBuild = await client.partner.createConfig2({
+      config: configAddress,
+      feeClaimer: wallet,
+      leftoverReceiver: wallet,
+      payer: wallet,
+      quoteMint: WRAPPED_SOL_MINT,
+      ...curveConfig,
+      transferFeeParameters: null,
+    });
+    const configTransaction = toTransaction(configBuild);
+    configSignature = await signAndSend(
+      connection,
+      configTransaction,
+      wallet,
+      provider,
+      configKeypair,
+    );
+  }
 
   const poolBuild = await client.creator.createPool({
     baseMint: mintKeypair.publicKey,
@@ -234,8 +244,8 @@ export async function launchMeteoraDbcToken(
 
   return {
     mintAddress: mintKeypair.publicKey.toBase58(),
-    poolAddress: deriveDbcPoolAddress(WRAPPED_SOL_MINT, mintKeypair.publicKey, configKeypair.publicKey).toBase58(),
-    configAddress: configKeypair.publicKey.toBase58(),
+    poolAddress: deriveDbcPoolAddress(WRAPPED_SOL_MINT, mintKeypair.publicKey, configAddress).toBase58(),
+    configAddress: configAddress.toBase58(),
     configSignature,
     poolSignature,
   };
