@@ -60,10 +60,10 @@ async function fetchExternalSolanaTokens(limit: number) {
   const profileMints = [...candidateMints].slice(0, 30);
   let profilePairs: DexPair[] = [];
   if (profileMints.length) {
-    const result = await fetchJson<DexResponse>(
+    const result = await fetchJson<DexPair[]>(
       `${DEX}/tokens/v1/solana/${profileMints.map(encodeURIComponent).join(',')}`
-    ).catch(() => ({ pairs: [] }));
-    profilePairs = result.pairs ?? [];
+    ).catch(() => []);
+    profilePairs = result;
   }
 
   const searchPairs = (search.pairs ?? []).filter((pair) => pair.chainId === 'solana');
