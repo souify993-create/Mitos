@@ -30,7 +30,7 @@ function fmtPrice(value: number): string {
 }
 
 async function getJson<T>(url: string): Promise<T> {
-  const response = await fetch(url, { headers: { Accept: 'application/json;version=20230302' } });
+  const response = await fetch(url, { headers: { Accept: 'application/json;version=20230203' } });
   if (!response.ok) throw new Error(`Market data unavailable (${response.status})`);
   return response.json() as Promise<T>;
 }
