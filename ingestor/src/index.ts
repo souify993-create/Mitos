@@ -114,7 +114,6 @@ async function fetchExternalSolanaTokens(limit: number) {
       bonding_curve_pct: curvePct,
       migration_target: 'Raydium Pool Migration',
       price_sol: priceSol,
-      price_usd: Number.isFinite(priceUsd) && priceUsd > 0 ? priceUsd : null,
       price_change_pct: Number.isFinite(changePct) ? Number(changePct.toFixed(2)) : 0,
       market_cap_label: formatCompactUsd(marketCap),
       volume_label: formatCompactUsd(volume24h),
