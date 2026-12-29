@@ -95,7 +95,6 @@ async function fetchExternalSolanaTokens(limit: number) {
     const name = (pair.baseToken?.name || rawSymbol).slice(0, 48);
     const nativePrice = Number(pair.priceNative);
     const priceSol = Number.isFinite(nativePrice) && nativePrice > 0 ? nativePrice : 0;
-    const priceUsd = Number(pair.priceUsd);
     const changePct = Number(pair.priceChange?.h24 ?? pair.priceChange?.m5 ?? 0);
     const marketCap = pair.marketCap ?? pair.fdv ?? 0;
     const volume24h = pair.volume?.h24 ?? 0;
