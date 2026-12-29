@@ -19,7 +19,7 @@ jobs:
         run: npm run build
         env:
           VITE_SUPABASE_URL: https://dyevvuhpsdgbipxfvurk.supabase.co
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_SUPABASE_ANON_KEY: sb_publishable_4F8febpl51hJ_Y-GrRLmhw_EyInggsk
           VITE_WALLETCONNECT_PROJECT_ID: 687caa63762941c4e57bd991b4537cfd
       - name: Deploy isolated preview Worker
         run: |
