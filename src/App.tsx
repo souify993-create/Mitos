@@ -331,7 +331,7 @@ export function App() {
     let cancelled = false;
     const loadHoldings = async () => {
       try {
-        const response = await rpcCall<{
+        type TokenAccountsResponse = {
           value?: Array<{
             account?: {
               data?: {
@@ -344,19 +344,29 @@ export function App() {
               };
             };
           }>;
-        }>(getRpcUrl(cluster), 'getTokenAccountsByOwner', [
-          walletAddress,
-          { programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' },
-          { encoding: 'jsonParsed' },
+        };
+        const [legacyResponse, token2022Response] = await Promise.all([
+          rpcCall<TokenAccountsResponse>(getRpcUrl(cluster), 'getTokenAccountsByOwner', [
+            walletAddress,
+            { programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' },
+            { encoding: 'jsonParsed' },
+          ]),
+          rpcCall<TokenAccountsResponse>(getRpcUrl(cluster), 'getTokenAccountsByOwner', [
+            walletAddress,
+            { programId: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb' },
+            { encoding: 'jsonParsed' },
+          ]),
         ]);
-        const holdings = (response?.value ?? []).map((entry) => {
-          const info = entry.account?.data?.parsed?.info;
-          return {
-            mint: info?.mint ?? '',
-            amount: Number(info?.tokenAmount?.uiAmount ?? info?.tokenAmount?.uiAmountString ?? 0),
-            decimals: Number(info?.tokenAmount?.decimals ?? 0),
-          };
-        }).filter((item) => item.mint && Number.isFinite(item.amount) && item.amount > 0);
+        const holdings = [...(legacyResponse?.value ?? []), ...(token2022Response?.value ?? [])]
+          .map((entry) => {
+            const info = entry.account?.data?.parsed?.info;
+            return {
+              mint: info?.mint ?? '',
+              amount: Number(info?.tokenAmount?.uiAmount ?? info?.tokenAmount?.uiAmountString ?? 0),
+              decimals: Number(info?.tokenAmount?.decimals ?? 0),
+            };
+          })
+          .filter((item) => item.mint && Number.isFinite(item.amount) && item.amount > 0);
         if (!cancelled) setWalletHoldings(holdings);
       } catch {
         if (!cancelled) setWalletHoldings([]);
