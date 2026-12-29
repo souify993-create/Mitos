@@ -420,11 +420,12 @@ export function App() {
   }, [filter, tokens, marketSearch]);
 
   const tokenTrades = useMemo(() => {
-    if (!selectedToken) return trades;
-    const sym = selectedToken.symbol.toUpperCase();
-    const matched = trades.filter((tr) => tr.symbol?.toUpperCase() === sym);
-    return matched.length > 0 ? matched : trades;
-  }, [trades, selectedToken]);
+    if (!selectedToken) return [];
+    return trades.filter((tr) =>
+      tr.cluster === cluster &&
+      (tr.token_id === selectedToken.id || tr.symbol?.toUpperCase() === selectedToken.symbol.toUpperCase())
+    );
+  }, [trades, selectedToken, cluster]);
 
   const handleTradeToken = (token: MintToken) => {
     setSelectedToken(token);
@@ -584,7 +585,9 @@ export function App() {
                 </div>
                               <div className="col-span-2 min-w-0">
                 <DexChart
-                  symbol={selectedToken?.symbol ?? '$SOLARIS'}
+                  symbol={selectedToken?.symbol ?? 'TOKEN'}
+                  mintAddress={selectedToken?.mintAddress}
+                  cluster={cluster}
                   basePriceSol={extractBasePriceSol(selectedToken?.priceLabel)}
                   bondingCurvePct={selectedToken?.bondingCurvePct ?? 0}
                   trades={tokenTrades}
