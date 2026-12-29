@@ -11,7 +11,6 @@ type DexChartProps = {
   symbol: string;
   mintAddress?: string | null;
   cluster: 'mainnet-beta' | 'devnet';
-  trades: Array<{ id: string; side: string; amount_in: number | string; created_at: string }>;
 };
 
 const API = 'https://api.geckoterminal.com/api/v2';
